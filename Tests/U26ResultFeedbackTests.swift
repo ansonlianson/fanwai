@@ -101,6 +101,32 @@ import XCTest
         XCTAssertEqual(ResultFeedbackPrivacy.url("file:///private/secret"), "")
     }
 
+    func testSuggestedReasonUsesFrozenStateAndNeverChangesPayloadSchema() throws {
+        var (snapshot, _, _) = try fixture()
+        XCTAssertEqual(ResultFeedbackDraft(snapshot: snapshot).suggestedReason, .loading)
+        func page(_ state: String, _ phase: String, _ storyResult: String) -> ResultFeedbackPage {
+            .init(state: state, phase: phase, lastEvent: "", storyResult: storyResult,
+                startedAt: nil, elapsedSeconds: nil, failures: 0, searches: nil,
+                readURLs: [], unconfirmedCount: 0, readingPinned: false)
+        }
+        snapshot.story = nil
+        snapshot.page = page("empty", "done", "notFound")
+        let missing = ResultFeedbackDraft(snapshot: snapshot)
+        XCTAssertEqual(missing.suggestedReason, .missing)
+        snapshot.page = page("failed", "failed", "")
+        XCTAssertEqual(ResultFeedbackDraft(snapshot: snapshot).suggestedReason, .loading)
+        XCTAssertEqual(missing.suggestedReason, .missing)
+        for state in [page("pending", "", ""), page("ready", "done", "notAsked")] {
+            snapshot.page = state
+            XCTAssertNil(ResultFeedbackDraft(snapshot: snapshot).suggestedReason)
+        }
+        let payload = ResultFeedbackSubmission(id: missing.id, installationID: UUID(), reasons: [], note: "",
+            submittedAt: Date(), snapshot: missing.snapshot)
+        let data = try ResultFeedbackOutbox.encoder().encode(payload)
+        XCTAssertFalse(String(decoding: data, as: UTF8.self).contains("suggestedReason"))
+        XCTAssertTrue(try ResultFeedbackOutbox.decoder().decode(ResultFeedbackSubmission.self, from: data).reasons.isEmpty)
+    }
+
     private func directory() throws -> URL {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("U26-" + UUID().uuidString)
         try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)

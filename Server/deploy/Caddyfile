@@ -1,5 +1,9 @@
 # 番外: the home page, and the trial relay behind api.fanwai.xyz. Caddy gets and renews the certificates.
 fanwai.xyz {
+	redir /manage /manage/ 308
+	handle /manage/* {
+		reverse_proxy 127.0.0.1:8787
+	}
 	root * /srv/fanwai/site
 	encode gzip
 	try_files {path} {path}.html {path}/index.html

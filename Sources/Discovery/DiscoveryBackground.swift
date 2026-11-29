@@ -1,4 +1,5 @@
 import BackgroundTasks
+import Combine
 import UIKit
 
 /// A system-owned continued-processing Live Activity, not a second custom
@@ -6,6 +7,11 @@ import UIKit
 @MainActor
 final class DiscoveryBackground {
     static let shared = DiscoveryBackground()
+    private var intentOwned: Set<String> = []
+    private var foregroundJobs: [String: DiscoveryJob] = [:]
+    private var resignObserver: AnyCancellable?
+    private let completionFeedback: @MainActor () -> Void
+    private let applicationState: @MainActor () -> UIApplication.State
     private var callbacks: [String: @MainActor () -> Void] = [:]
     private var statuses: [String: @MainActor (String) -> Void] = [:]
     private var units: [String: Int64] = [:]
@@ -14,12 +20,50 @@ final class DiscoveryBackground {
     private var grace: UIBackgroundTaskIdentifier = .invalid
     private(set) var lastSubmission = "not-requested"
 
+    init(applicationState: @escaping @MainActor () -> UIApplication.State = { UIApplication.shared.applicationState },
+         completionFeedback: (@MainActor () -> Void)? = nil) {
+        self.applicationState = applicationState
+        let impact = UIImpactFeedbackGenerator(style: .soft)
+        self.completionFeedback = completionFeedback ?? { impact.impactOccurred(intensity: 0.3) }
+        // willResignActive arrives before the app backgrounds. Continuous task
+        // requests must still be created and submitted from foreground.
+        resignObserver = NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification)
+            .sink { [weak self] _ in
+                MainActor.assumeIsolated { self?.prepareForBackground() }
+            }
+    }
+
+    /// Reserve before performBackgroundTask starts. Existing App work keeps its
+    /// original owner; a second Intent must join it rather than submit another task.
+    func claimForIntent(_ id: String) -> Bool {
+        guard callbacks[id] == nil, !intentOwned.contains(id) else { return false }
+        intentOwned.insert(id); return true
+    }
+    func releaseIntent(_ id: String) { intentOwned.remove(id) }
+    func hasApplicationJob(_ id: String) -> Bool { callbacks[id] != nil }
+
     func begin(_ job: DiscoveryJob, status: @escaping @MainActor (String) -> Void,
                interrupt: @escaping @MainActor () -> Void) {
+        if intentOwned.contains(job.subjectID) {
+            status("intent-running")
+            return
+        }
+        foregroundJobs[job.subjectID] = job
         callbacks[job.subjectID] = interrupt; units[job.subjectID] = 0
         statuses[job.subjectID] = status
         if let continued { continued.progress.totalUnitCount += 20; update(job); return }
-        guard requestID == nil, UIApplication.shared.applicationState == .active else { beginGrace(); return }
+        guard requestID == nil else { return }
+        guard applicationState() == .active else { prepareForBackground(); return }
+        // Avoid the system completion alert while the user is watching results.
+        // Native continued processing is armed only if the user leaves the app.
+        lastSubmission = "foreground-running"
+        status("foreground-running")
+    }
+
+    func prepareForBackground() {
+        guard requestID == nil, continued == nil,
+              let job = foregroundJobs.values.first else { return }
+        guard applicationState() != .background else { beginGrace(); return }
         let identifier = (Bundle.main.bundleIdentifier ?? "xyz.fanwai.app") + ".discovery." + UUID().uuidString
         let registered = BGTaskScheduler.shared.register(forTaskWithIdentifier: identifier, using: .main) { [weak self] task in
             guard let task = task as? BGContinuedProcessingTask else { task.setTaskCompleted(success: false); return }
@@ -33,7 +77,7 @@ final class DiscoveryBackground {
                 self.endGrace()
             }
         }
-        guard registered else { lastSubmission = "registration-failed"; status("grace-registration-failed"); beginGrace(); return }
+        guard registered else { lastSubmission = "registration-failed"; statuses.values.forEach { $0("grace-registration-failed") }; beginGrace(); return }
         let text = Self.running(job)
         let request = BGContinuedProcessingTaskRequest(identifier: identifier, title: text.title, subtitle: text.subtitle)
         request.strategy = .fail
@@ -56,6 +100,7 @@ final class DiscoveryBackground {
     }
     func update(_ job: DiscoveryJob) {
         guard callbacks[job.subjectID] != nil else { return }
+        foregroundJobs[job.subjectID] = job
         units[job.subjectID] = Int64(job.units)
         continued?.progress.totalUnitCount = Int64(units.count * 20)
         continued?.progress.completedUnitCount = units.values.reduce(0, +)
@@ -85,17 +130,20 @@ final class DiscoveryBackground {
         return (title, subtitle)
     }
     static func done(_ title: String, leads: Int, story: Bool) -> (title: String, subtitle: String) {
-        let found = leads > 0 ? "\(leads) 件关联" + (story ? " · 有幕后故事" : "") : story ? "有一段幕后故事" : "这次没找到有出处的关联"
-        return ("《" + short(title) + "》查好了", found)
+        return ("《" + short(title) + "》查好了", "打开番外查看")
     }
     static func short(_ title: String) -> String { title.count <= 12 ? title : String(title.prefix(11)) + "…" }
     func finish(_ id: String, title: String, summary: String, success: Bool, interrupted: Bool = false, doneTitle: String? = nil) {
         guard callbacks[id] != nil else { return }
         callbacks[id] = nil
+        foregroundJobs[id] = nil
         if success { units[id] = 20 }
         statuses[id] = nil
         continued?.progress.completedUnitCount = units.values.reduce(0, +)
         guard callbacks.isEmpty else { return }
+        if success, applicationState() == .active, requestID == nil, continued == nil {
+            completionFeedback()
+        }
         continued?.updateTitle(doneTitle ?? ("《" + Self.short(title) + "》" + (success ? "查好了" : interrupted ? "查到一半停了" : "没连上")), subtitle: summary)
         continued?.setTaskCompleted(success: success)
         if continued == nil, let requestID { BGTaskScheduler.shared.cancel(taskRequestWithIdentifier: requestID) }
@@ -116,7 +164,7 @@ final class DiscoveryBackground {
     private func expire() {
         let pending = Array(callbacks.values)
         statuses.values.forEach { $0("interrupted") }; statuses.removeAll()
-        callbacks.removeAll(); units.removeAll()
+        callbacks.removeAll(); foregroundJobs.removeAll(); units.removeAll()
         continued?.setTaskCompleted(success: false); continued = nil
         if let requestID { BGTaskScheduler.shared.cancel(taskRequestWithIdentifier: requestID) }
         requestID = nil; endGrace()

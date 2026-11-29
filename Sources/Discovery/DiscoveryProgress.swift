@@ -56,6 +56,8 @@ struct DiscoveryJob: Codable, Sendable {
     var title: String
     var startedAt = Date()
     var phase: Phase = .sending
+    /// Optional for jobs saved before U36. One date per display stage, not per progress event.
+    var stageStartedAt: Date? = nil
     var lastEvent = "在查关联和幕后"
     var userInitiated = false
     var requestSent = false
@@ -78,8 +80,10 @@ struct DiscoveryJob: Codable, Sendable {
 final class DiscoveryJobs {
     private(set) var values: [String: DiscoveryJob] = [:]
     @ObservationIgnored private let directory: URL?
-    init(directory: URL? = PianwaiRuntime.applicationDirectory("DiscoveryJobs")) {
-        self.directory = directory
+    @ObservationIgnored private let clock: @MainActor () -> Date
+    @ObservationIgnored private var observers: [UUID: @MainActor (DiscoveryJob) -> Void] = [:]
+    init(directory: URL? = PianwaiRuntime.applicationDirectory("DiscoveryJobs"), clock: (@MainActor () -> Date)? = nil) {
+        self.directory = directory; self.clock = clock ?? { Date() }
         guard let directory else { return }
         for file in (try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)) ?? [] where file.pathExtension == "json" {
             guard let data = try? Data(contentsOf: file), var job = try? JSONDecoder().decode(DiscoveryJob.self, from: data) else { continue }
@@ -89,11 +93,13 @@ final class DiscoveryJobs {
     }
     func start(_ subject: LeadSubject, userInitiated: Bool) {
         var job = DiscoveryJob(subjectID: subject.id, title: subject.title, userInitiated: userInitiated)
+        job.startedAt = clock(); job.stageStartedAt = job.startedAt
         job.failures = values[subject.id].flatMap { Date().timeIntervalSince($0.startedAt) < 1800 ? $0.failures : nil } ?? 0
         put(job)
     }
     func event(_ event: DiscoveryProgressEvent, id: String) {
         guard var job = values[id], job.active else { return }
+        let previousStage = LookupStage.of(job.phase)
         switch event {
         case .requested: job.requestSent = true
         case .sent:
@@ -122,10 +128,12 @@ final class DiscoveryJobs {
         case .saving:
             job.phase = .saving; job.units = max(job.units, 19)
         }
+        if LookupStage.of(job.phase) != previousStage { job.stageStartedAt = clock() }
         put(job)
     }
     func finish(_ id: String, story: DiscoveryJob.StoryResult) {
         guard var job = values[id] else { return }
+        if job.phase != .done { job.stageStartedAt = clock() }
         job.phase = .done; job.storyResult = story; job.units = 20; job.failures = 0
         put(job)
     }
@@ -148,8 +156,14 @@ final class DiscoveryJobs {
         guard var job = values[id] else { return }
         job.background = status; put(job)
     }
+    @discardableResult
+    func observe(_ change: @escaping @MainActor (DiscoveryJob) -> Void) -> UUID {
+        let token = UUID(); observers[token] = change; return token
+    }
+    func removeObserver(_ token: UUID) { observers[token] = nil }
     private func put(_ job: DiscoveryJob) {
         values[job.subjectID] = job
+        Array(observers.values).forEach { $0(job) }
         guard let directory, let data = try? JSONEncoder().encode(job) else { return }
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         try? data.write(to: directory.appendingPathComponent(DiscoveryCore.digest([job.subjectID]) + ".json"), options: .atomic)

@@ -66,6 +66,7 @@ import Foundation
             return (report, .ready)
         }
         let arguments = ProcessInfo.processInfo.arguments
+        if arguments.contains("--ui-isolate-data"), arguments.contains("--ui-u36-integration") { return nil }
         if arguments.contains("--ui-isolate-data"), !arguments.contains("--ui-leads-live"), !arguments.contains("--ui-discovery-replay") {
             return (.init(leads: [], story: nil, fetchedAt: Date(), seconds: 0), .empty)
         }

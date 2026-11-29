@@ -27,6 +27,7 @@ import Network
     private var receipts: [UUID: UUID] = [:]
     private var monitor: NWPathMonitor?
     var pendingCount: Int { state.queue.count }
+    var installationID: UUID { state.installationID }
 
     init(directory: URL? = PianwaiRuntime.applicationDirectory("ResultFeedback"), sender: Sender? = nil) {
         file = directory?.appendingPathComponent("outbox.json")

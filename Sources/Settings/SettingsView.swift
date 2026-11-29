@@ -2,10 +2,13 @@ import MusicKit
 import SwiftUI
 import UIKit
 
-/// 设置: reached from the gear on 收藏 only. It holds what is useful now — the Apple Music
+/// 设置: reached from 此刻’s more menu (anson 2026-11-29). It holds what is useful now — the Apple Music
 /// connection and region, history, version, and editable story writing
 /// (2026-11-16 anson 经 Codex). Provider credentials stay separate.
 struct SettingsView: View {
+    var onUpdate: (() -> Void)? = nil
+    var onContact: (() -> Void)? = nil
+    @State private var localUtility: ShopUtilityRoute?
     @Environment(Library.self) private var library
     @Environment(\.dismiss) private var dismiss
     @State private var confirmingClear = false
@@ -15,7 +18,7 @@ struct SettingsView: View {
     @AppStorage(ConfiguredResearchTransport.widerStoryKey) private var widerStory = true
     @Environment(StoryModelSettings.self) private var model
     @State private var trial = TrialAccess.shared
-    @State private var enteringCode = false
+    @State private var starFeedback = StarFeedbackOutbox.shared
     /// 「按现在的模型约 ¥0.03 一首。」, from the chosen model's price; any service, not only DeepSeek.
     static func extra(_ cost: Double?, per unit: String) -> String {
         guard let cost else { return "花费按「模型」里填的单价估算。" }
@@ -84,12 +87,6 @@ struct SettingsView: View {
                     .accessibilityIdentifier("settings-story-writing")
                     NavigationLink("模型") { StoryModelSettingsView() }
                         .accessibilityIdentifier("settings-model")
-                    // 体验码: what is left on it, and where another one goes in.
-                    if trial.hasPass || trial.offered {
-                        Button { enteringCode = true } label: {
-                            LabeledContent("体验码", value: trial.hasPass ? "还剩 \(trial.remaining) / \(trial.total) 首" : "未填").foregroundStyle(.primary)
-                        }.accessibilityIdentifier("settings-trial-code")
-                    }
                     NavigationLink { UsageView() } label: {
                         LabeledContent("用量", value: UsageLedger.shared.total(since: Self.monthStart).text)
                     }.accessibilityIdentifier("settings-usage")
@@ -104,7 +101,29 @@ struct SettingsView: View {
                 } footer: {
                     Text("卡片出来后接着查它们各自的关联，在关系图里点开就有。每首歌最多多查 3 张卡，" + Self.extra(NextWorkPrefetch.cardCost(model.price), per: "张") + "关着时只用免费数据库预查。")
                 }
+                Section {
+                    Toggle("分享收藏案例", isOn: Binding(get: { starFeedback.sharing }, set: { starFeedback.setSharing($0) }))
+                        .accessibilityIdentifier("settings-star-sharing")
+                    Link("隐私说明", destination: URL(string: "https://fanwai.xyz/privacy")!)
+                    if starFeedback.storageFailed {
+                        Text("收藏案例暂时没能保存").font(.footnote)
+                    }
+                    if starFeedback.missedCount > 0 {
+                        LabeledContent("未能分享的动作", value: "\(starFeedback.missedCount) 次")
+                    }
+                } header: { Text("数据与隐私") } footer: {
+                    Text("发送之后的收藏、取消动作和相关结果，用于改进番外，保留 90 天。关闭后收藏仍留在本机，未发送的案例会清除。")
+                }
                 Section("关于") {
+                    Button("本次更新") { if let onUpdate { onUpdate() } else { localUtility = .update } }
+                        .accessibilityIdentifier("settings-update")
+                    Button("联系作者") { if let onContact { onContact() } else { localUtility = .contact } }
+                        .accessibilityIdentifier("settings-contact")
+                    if let usageID = trial.publicUsageID {
+                        Button { UIPasteboard.general.string = usageID } label: {
+                            LabeledContent("使用编号", value: usageID).foregroundStyle(.primary)
+                        }.accessibilityIdentifier("settings-usage-id")
+                    }
                     LabeledContent("版本", value: Self.version)
                         .contextMenu {
                             Button("复制", systemImage: "doc.on.doc") { UIPasteboard.general.string = "番外 " + Self.version }
@@ -119,15 +138,13 @@ struct SettingsView: View {
                 }
             }
         }
+        .sheet(item: $localUtility) { destination in
+            if destination == .contact { ContactAuthorSheet { localUtility = nil } }
+            else { WhatsNewSheet(onContinue: { localUtility = nil }, onContact: { localUtility = .contact }) }
+        }
         .preferredColorScheme(.dark)
         .task { await AccountStorefront.sync(library) }
-        .task { await trial.refresh() }
-        .fullScreenCover(isPresented: $enteringCode) {
-            NavigationStack {
-                OnboardingTrialCode { enteringCode = false }
-                    .toolbar { ToolbarItem(placement: .cancellationAction) { Button("取消") { enteringCode = false } } }
-            }.preferredColorScheme(.dark).tint(ShopStyle.accent)
-        }
+        .task { if !model.hasKey { await trial.refresh() } }
     }
 }
 

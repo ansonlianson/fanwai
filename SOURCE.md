@@ -1,25 +1,27 @@
 # 源码说明
 
-本次公开 App 版本为 **0.5.39（59）**，对应同号已处理完成、进入内部测试的 TestFlight 构建。公开 TestFlight 链接当前提供 **0.5.38（58）**；两者的发放范围不同。
+GitHub 预发布源码为 **0.5.42（62）**，对应 2026 年 11 月 29 日进入内部测试的构建。公开 TestFlight 当前提供 **0.5.40（60）**。
 
-- App 快照源提交：`6599ef6e1bbfaa3f9cf5ef5f01cfaeb594c511cd`。
-- 服务器：2026-11-27 已上线的体验码管理、批量新增和结果反馈服务；服务器独立于 App 发版。源文件校验值如下。
-- 网站 HTML：2026-11-27 从线上公开页面读取，公开副本移除个人邮箱、补齐安装入口。此处的副本不表示线上网站已重新部署。
-- 公开处理：移除内部构建步骤与私有评测材料；第三方示例封面、海报和人物照片替换为占位图；公开源码和新提交不附带个人联系邮箱。
-- 此快照不包含尚未发布的 iPad 布局修复、无故事时的直接反馈入口或新的后台布局草稿。
+- App、查歌小组件与服务源自冻结提交 `553a86b30194179017a50786955e7c19a3438404`。下方中转文件与冻结版本逐字节一致。
+- 分发时去掉内部构建步骤、私有评测与第三方网页存档。示例用的第三方封面、海报和人物照片换成占位图。
+- 从公开源码构建的 App 在「联系作者」打开官网支持页。公开网页副本也使用支持页或 TestFlight 反馈。
 
-## 服务器源文件 SHA-256
+## 中转源码 SHA-256
 
 ```text
 7897bf426c238152498d5bc1c7fe02e3450127812dc320f7ed38438a8c2ad95e  Server/relay/cli.go
 ee445e227799c88b197500500b25f953b8b0136d277222c85706b983c1f93fa4  Server/relay/feedback.go
 6e10bca87b7a86933ab9afd0ab7599dd651f4e35b6813494ed6423e6c09f3b7a  Server/relay/feedback_test.go
 9eb1a5802978f992a52ec5d97849ce1fccdb1a3f71f0de3b3f39ad9a661de77c  Server/relay/go.mod
-9e98dbad0b634b863cc51c179d5e142e0d3b1b1352a9e63ffe06591c04efc750  Server/relay/main.go
+ad88e8f948a581caa2be0b21ff75cf89f39324e29db374203ec62cdabcfbb78c  Server/relay/main.go
 60546085c70fd375ef350a3056eed49ec8b06ff23f3eace6f95085a47a66e344  Server/relay/main_test.go
-a1ce8cb17a31de41be5045af30c4ec1807115b94c0fe8d5e2991ce0d08079d3c  Server/relay/management.go
-aa29bbcad2abd530b024b916981dbd9bc52c4fba6dc3985f3d241ae285dfb24e  Server/relay/management.html
+21ed1f8cfc73799e13c038efda7979907a8428f0749c294f5ecfce805d8d4c1b  Server/relay/management.go
+a794c74f0a485f7f0d9b65f6f13169d90596b12c6c2b6514d62a4a960e0b7be7  Server/relay/management.html
 6f03d3948a4c2f10bc4e035c4775922ed0b7492b6ce4705a6965ea0b54e53e6c  Server/relay/management_test.go
+722d3974b0b6538d79d388a8eb49af01e5004082f09709ef261c6999f5d72be9  Server/relay/open_access.go
+99245ee9faaefdd8a2b1652eff59871461504af323c015c0aa0983c02545ba6c  Server/relay/open_access_test.go
+bcc0d8c91b3b46855dc322eff7feaecd862757a094247f04028e143cf0222a2c  Server/relay/star_feedback.go
+b498fad1c6e5a67eddfe48d177cfd0707614388e08021d0fa9b86293679cb9b3  Server/relay/star_feedback_test.go
 ```
 
 源码只供阅读，使用条件见 [LICENSE](LICENSE)。

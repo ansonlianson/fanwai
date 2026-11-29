@@ -125,11 +125,15 @@ func (r *Relay) management() http.Handler {
 			return
 		}
 		action := strings.TrimPrefix(q.URL.Path, "/manage/api/")
+		if action == "star-list" || action == "star-detail" || action == "star-update" {
+			r.manageStars(w, q, action)
+			return
+		}
 		if action == "feedback-list" || action == "feedback-detail" || action == "feedback-update" {
 			r.manageFeedback(w, q, action)
 			return
 		}
-		if action != "list" && action != "stats" && action != "new" && action != "grant" && action != "config" {
+		if action != "list" && action != "stats" && action != "new" && action != "grant" && action != "config" && action != "installations" && action != "installation-update" && action != "budget" {
 			fail(w, 404, "not_found", "没有这个操作")
 			return
 		}
@@ -140,10 +144,11 @@ func (r *Relay) management() http.Handler {
 			return
 		}
 		allowed := map[string]map[string]bool{
-			"list": {}, "stats": {},
-			"new":    {"label": true, "total": true, "count": true},
-			"grant":  {"code": true, "label": true, "remaining": true, "disabled": true},
-			"config": {"enabled": true, "dailySongs": true, "dailyCostCNY": true},
+			"list": {}, "stats": {}, "installations": {}, "budget": {},
+			"installation-update": {"id": true, "note": true, "testing": true, "review": true, "disabled": true},
+			"new":                 {"label": true, "total": true, "count": true},
+			"grant":               {"code": true, "label": true, "remaining": true, "disabled": true},
+			"config":              {"enabled": true, "dailySongs": true, "dailyCostCNY": true, "monthlyCostCNY": true, "budgetMode": true},
 		}
 		for key := range body {
 			if !allowed[action][key] {
@@ -162,6 +167,8 @@ func (r *Relay) management() http.Handler {
 		}
 		invalid := false
 		switch action {
+		case "installation-update":
+			invalid = str("id") == "" || len(str("note")) > 240 || len(body) < 2
 		case "new":
 			invalid = str("label") == "" || len(str("label")) > 240 || !integer("total", 1, 100000) || !integer("count", 1, 100)
 		case "grant":
@@ -173,14 +180,20 @@ func (r *Relay) management() http.Handler {
 				invalid = invalid || str("label") == "" || len(str("label")) > 240
 			}
 		case "config":
+			if _, ok := body["monthlyCostCNY"]; ok {
+				invalid = invalid || !number("monthlyCostCNY", 0, 1000000)
+			}
+			if _, ok := body["budgetMode"]; ok {
+				invalid = invalid || (str("budgetMode") != "pause" && str("budgetMode") != "alert")
+			}
 			if _, ok := body["dailySongs"]; ok {
 				invalid = invalid || !integer("dailySongs", 1, 100000)
 			}
 			if _, ok := body["dailyCostCNY"]; ok {
-				invalid = invalid || !number("dailyCostCNY", 0.01, 100000)
+				invalid = invalid || !number("dailyCostCNY", 0, 100000)
 			}
 		}
-		for _, key := range []string{"disabled", "enabled"} {
+		for _, key := range []string{"disabled", "enabled", "testing", "review"} {
 			if raw, ok := body[key]; ok {
 				var b bool
 				if string(raw) == "null" || json.Unmarshal(raw, &b) != nil {
@@ -204,7 +217,7 @@ func (r *Relay) management() http.Handler {
 		// Buffer response until the changed state has been persisted.
 		reply := &managementReply{header: http.Header{}, status: 200}
 		admin.ServeHTTP(reply, q2)
-		if reply.status == 200 && (action == "new" || action == "grant") {
+		if reply.status == 200 && (action == "new" || action == "grant" || action == "installation-update") {
 			err := r.save()
 			if err != nil {
 				fail(w, 503, "save", "保存尚未完成，请刷新核对后再操作")

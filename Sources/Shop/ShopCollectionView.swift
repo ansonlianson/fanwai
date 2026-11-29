@@ -4,7 +4,7 @@ import SwiftUI
 /// the films, games and books you want to get to, face-out on shelves so all of them are in view.
 /// No 稍后听 (Apple Music's own 插播 takes its place), no 听过 (搜索 › 最近 lists what you opened),
 /// no shelf for what you finished, and no written commentary under the works: name and maker only.
-/// Every work opens to its page; actions live in the note beside it (no separate edit mode).
+/// Normal browsing retains the note actions; the direct toolbar action selects multiple works.
 struct ShopCollectionView: View {
     var onOpen: (WorkID) -> Void
     var onTrail: (String) -> Void
@@ -12,7 +12,9 @@ struct ShopCollectionView: View {
     @Environment(Library.self) private var library
     @Environment(\.openURL) private var openURL
     @State private var annotating: String?
-    @State private var showingSettings = false
+    @State private var selecting = false
+    @State private var selected: Set<String> = []
+    @State private var confirmingRemoval = false
 
     fileprivate struct Item: Identifiable {
         let id: String
@@ -20,6 +22,7 @@ struct ShopCollectionView: View {
         let entity: SeedGraph.Entity
         let caption: String
         let actions: [ShopNoteAction]
+        var selectionID: String { (entity.kind.isMusic ? "music:" : "wish:") + id }
     }
 
     private func isMusic(_ id: WorkID) -> Bool {
@@ -45,10 +48,10 @@ struct ShopCollectionView: View {
                 VStack(alignment: .leading, spacing: 34) {
                     if isEmpty { emptyShelf(width: geo.size.width) }
                     if !songs.isEmpty {
-                        section("音乐", songs.count) { ShopWall(items: songs.map { songItem($0, map: maps[$0]) }, width: geo.size.width, annotating: $annotating) }
+                        section("音乐", songs.count) { ShopWall(items: songs.map { songItem($0, map: maps[$0]) }, width: geo.size.width, annotating: $annotating, selecting: selecting, selected: $selected) }
                     }
                     ForEach(wishGroups, id: \.verb) { group in
-                        section(group.verb, group.items.count) { ShopWall(items: group.items, width: geo.size.width, annotating: $annotating) }
+                        section(group.verb, group.items.count) { ShopWall(items: group.items, width: geo.size.width, annotating: $annotating, selecting: selecting, selected: $selected) }
                     }
                 }
                 .padding(.top, 6).padding(.bottom, 170)
@@ -61,12 +64,42 @@ struct ShopCollectionView: View {
         .foregroundStyle(ShopStyle.ink)
         .navigationTitle("收藏").navigationBarTitleDisplayMode(.large)
         .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
-                Button { showingSettings = true } label: { Image(systemName: "gearshape") }
-                    .accessibilityLabel("设置").accessibilityIdentifier("collection-settings")
+            if selecting {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button("完成") { selected.removeAll(); selecting = false }
+                        .accessibilityIdentifier("collection-selection-done")
+                }
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button { confirmingRemoval = true } label: {
+                        Image(systemName: "trash")
+                    }.tint(FanwaiPalette.cobalt).disabled(selected.isEmpty)
+                        .accessibilityLabel("移出所选作品")
+                        .accessibilityValue("已选择 \(selected.count) 件")
+                        .accessibilityIdentifier("collection-remove-selected")
+                }
+            } else {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("多选") { annotating = nil; selected.removeAll(); selecting = true }
+                        .disabled(isEmpty).accessibilityIdentifier("collection-multiselect")
+                }
             }
         }
-        .sheet(isPresented: $showingSettings) { SettingsView() }
+        .confirmationDialog("移出所选作品？", isPresented: $confirmingRemoval, titleVisibility: .visible) {
+            Button("移出 \(selected.count) 件", role: .destructive, action: removeSelected)
+            Button("取消", role: .cancel) {}
+        }
+        .onDisappear { selecting = false; selected.removeAll() }
+    }
+
+    private func removeSelected() {
+        let songIDs = songs.filter { selected.contains("music:" + $0.rawValue) }
+        let wishes = library.watchLaterEntries.filter { selected.contains("wish:" + $0.id) }
+        for id in songIDs {
+            let entity = SeedLibraryBridge.entity(for: id, in: library)
+            library.withStarFeedback(.capture(entity, library: library, surface: "collection")) { library.toggleSaved(id) }
+        }
+        for entry in wishes { library.removeWatchLater(entry.id) }
+        selected.removeAll(); selecting = false
     }
 
     // MARK: sections
@@ -117,7 +150,7 @@ struct ShopCollectionView: View {
                 actions.append(ShopNoteAction(title: library.playbackPlatform.listenTitle, symbol: "play.fill") { library.listen(id) })
             }
         }
-        actions.append(ShopNoteAction(title: "移出", symbol: "star.slash", role: .destructive) { library.toggleSaved(id) })
+        actions.append(ShopNoteAction(title: "移出", symbol: "star.slash", role: .destructive) { library.withStarFeedback(.capture(e, library: library, surface: "collection")) { library.toggleSaved(id) } })
         return Item(id: id.rawValue, work: id, entity: e, caption: e.subtitle, actions: actions)
     }
 
@@ -150,6 +183,8 @@ private struct ShopWall: View {
     let items: [ShopCollectionView.Item]
     let width: CGFloat
     @Binding var annotating: String?
+    let selecting: Bool
+    @Binding var selected: Set<String>
     private let columns = 3, side: CGFloat = 22, gap: CGFloat = 16, objectHeight: CGFloat = 112
 
     var body: some View {
@@ -165,9 +200,32 @@ private struct ShopWall: View {
                                 .shadow(color: .black.opacity(0.55), radius: 6, x: 2, y: 4)
                                 .frame(width: cell, height: objectHeight, alignment: .bottom)
                                 .overlay(alignment: .topLeading) {
-                                    GeometryReader { g in
-                                        ShopNoteHit(id: item.id, title: item.entity.title, caption: item.caption,
-                                                    note: "", rect: CGRect(origin: .zero, size: g.size), namespace: nil, annotating: $annotating, actions: item.actions)
+                                    if selecting {
+                                        Button {
+                                            if !selected.insert(item.selectionID).inserted { selected.remove(item.selectionID) }
+                                        } label: {
+                                            Color.clear.contentShape(.rect)
+                                                .overlay(alignment: .topTrailing) {
+                                                    Image(systemName: selected.contains(item.selectionID) ? "checkmark.circle.fill" : "circle")
+                                                        .font(.system(size: 20, weight: .medium))
+                                                        .symbolRenderingMode(.palette)
+                                                        .foregroundStyle(.white, FanwaiPalette.cobalt)
+                                                        .background {
+                                                            if !selected.contains(item.selectionID) { Circle().fill(.black.opacity(0.2)) }
+                                                        }
+                                                        .shadow(color: .black.opacity(0.25), radius: 1, y: 1)
+                                                        .padding(4)
+                                                }
+                                        }.buttonStyle(.plain)
+                                            .accessibilityLabel(item.entity.title)
+                                            .accessibilityValue(selected.contains(item.selectionID) ? "已选择" : "未选择")
+                                            .accessibilityAddTraits(selected.contains(item.selectionID) ? .isSelected : [])
+                                            .accessibilityIdentifier("collection-select-" + item.id)
+                                    } else {
+                                        GeometryReader { g in
+                                            ShopNoteHit(id: item.id, title: item.entity.title, caption: item.caption,
+                                                        note: "", rect: CGRect(origin: .zero, size: g.size), namespace: nil, annotating: $annotating, actions: item.actions)
+                                        }
                                     }
                                 }
                         }

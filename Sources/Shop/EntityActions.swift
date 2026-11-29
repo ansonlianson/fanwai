@@ -53,7 +53,7 @@ enum WorkVerb {
         }
         if library.playbackPlatform != .apple {
             if work.isSong { return [library.playbackPlatform.listenTitle] }
-            if work.isAlbum { return [] }
+            if work.isAlbum || entity.kind == .person || entity.kind == .group { return [library.playbackPlatform.searchTitle] }
         }
         if work.isSong, work.appleMusicURL != nil { return ["播放", "下一首播放"] }
         if work.isAlbum, work.appleMusicURL != nil { return ["播放"] }
@@ -78,6 +78,10 @@ enum WorkVerb {
         if action == "豆瓣", entity.id == "film" { return URL(string: "https://movie.douban.com/subject/37291780/") }
         let id = library.catalog.canonicalID(for: SeedLibraryBridge.workID(entity.id))
         guard let work = library.catalog.works[id] else { return nil }
+        if library.playbackPlatform != .apple, action == library.playbackPlatform.searchTitle {
+            let query = [work.title, work.isAlbum ? work.creator : ""].filter { !$0.isEmpty }.joined(separator: " ")
+            return library.playbackPlatform.searchURL(query)
+        }
         if action == "播放" || action == "在 Apple Music 打开" { return work.appleMusicURL }
         guard let raw = work.url, let url = URL(string: raw), let host = url.host else { return nil }
         switch action {
@@ -145,11 +149,17 @@ struct EntityActionButtons: View {
 struct ShopStarAction: View {
     let entity: SeedGraph.Entity
     let onSave: (SeedGraph.Entity) -> Void
+    var onCapture: (() -> StarFeedbackCapture)? = nil
     @Environment(Library.self) private var library
     var body: some View {
         let saved = SeedLibraryBridge.saved(entity, in: library)
-        Button { if saved { SeedLibraryBridge.unsave(entity, in: library) } else { onSave(entity) } } label: {
+        Button {
+            library.withStarFeedback(onCapture?()) {
+                if saved { SeedLibraryBridge.unsave(entity, in: library) } else { onSave(entity) }
+            }
+        } label: {
             Image(systemName: saved ? "star.fill" : "star")
+                .frame(width: 44, height: 44).contentShape(.rect)
         }
         .foregroundStyle(ShopStyle.ink)
         .accessibilityLabel(saved ? "取消收藏" : "收藏").accessibilityIdentifier("page-star")

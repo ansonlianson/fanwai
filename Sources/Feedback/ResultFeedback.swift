@@ -11,8 +11,8 @@ enum ResultFeedbackReason: String, CaseIterable, Codable, Identifiable, Sendable
         case .story: "故事有误"
         case .relation: "关联不对"
         case .artwork: "封面不对／缺图"
-        case .missing: "没找到想要的"
-        case .loading: "加载／使用异常"
+        case .missing: "没找到故事"
+        case .loading: "加载异常"
         case .other: "其他"
         }
     }
@@ -191,6 +191,19 @@ struct ResultFeedbackSnapshot: Codable, Sendable {
 struct ResultFeedbackDraft: Identifiable, Sendable {
     let id = UUID()
     let snapshot: ResultFeedbackSnapshot
+    let suggestedReason: ResultFeedbackReason?
+
+    init(snapshot: ResultFeedbackSnapshot) {
+        self.snapshot = snapshot
+        let page = snapshot.page
+        if page.state == "loading" || page.state == "failed" || page.phase == "failed"
+            || ["sending", "searching", "received", "checking", "saving"].contains(page.phase) {
+            suggestedReason = .loading
+        } else if snapshot.story == nil, page.storyResult != "notAsked",
+                  page.phase == "done" || page.state == "empty" {
+            suggestedReason = .missing
+        } else { suggestedReason = nil }
+    }
 }
 struct ResultFeedbackSubmission: Codable, Sendable {
     var schemaVersion: Int { 1 }

@@ -2,12 +2,9 @@ import Foundation
 import Observation
 import Security
 
-/// 体验码 (Design/review/ONBOARDING/BETA-TRIAL.md): a friend of the developer enters a code and looks up a
-/// fixed number of songs on the developer's DeepSeek account. The key never comes near the app: lookups go
-/// to 番外's relay (Server/relay), which checks the pass, forwards the request and counts the song.
-///
-/// Free lookups WITHOUT a code need the phone itself checked (App Attest + DeviceCheck). That is not built:
-/// the relay answers 501 for it and nothing here offers it.
+/// Official access is provisioned automatically with a random Keychain credential.
+/// Its public support number is independent from authentication and U26/U30 identities.
+/// Old code APIs remain for older releases; there is no song quota in the open path.
 @MainActor @Observable final class TrialAccess {
     static let shared = TrialAccess()
     /// No pass at all: what a settings object made for a test or a tool sees, whatever is in the keychain.
@@ -22,6 +19,12 @@ import Security
     private(set) var token: String?
     private(set) var total: Int
     private(set) var used: Int
+    private(set) var unlimited = false
+    private(set) var publicUsageID: String?
+    private(set) var connecting = false
+    @ObservationIgnored private var connection: Task<Bool, Never>?
+    @ObservationIgnored private var pendingCredential: String?
+    @ObservationIgnored private let automatic: Bool
     /// The relay's own switch, and this pass's.
     private(set) var enabled = true
     private(set) var dailyCapReached = false
@@ -38,7 +41,7 @@ import Security
     var hasPass: Bool { token != nil }
     var remaining: Int { max(0, total - used) }
     /// A new lookup may start on the pass.
-    var usable: Bool { hasPass && remaining > 0 && enabled && !dailyCapReached }
+    var usable: Bool { hasPass && (unlimited || remaining > 0) && enabled && (unlimited || !dailyCapReached) }
     /// The code entry is shown: the relay has not said it is closed.
     var offered: Bool { serviceOpen != false }
 
@@ -60,14 +63,18 @@ import Security
         } else if arguments.contains("--ui-reset") { Self.store(nil) }
         #endif
         keychain = usesKeychain
-        token = stored ?? (usesKeychain ? Self.read() : nil)
+        automatic = usesKeychain
+        token = stored ?? (usesKeychain && defaults.bool(forKey: "access.connected.v1") ? Self.readOpen() : nil)
         total = defaults.integer(forKey: "trial.total.v2")
         used = defaults.integer(forKey: "trial.used.v2")
+        unlimited = token != nil && usesKeychain
+        publicUsageID = usesKeychain ? Self.safePublicID(defaults.string(forKey: "access.usageID.v1")) : nil
     }
 
     /// A pass held in memory only, for tests and review: nothing is read from or written to the keychain.
-    init(token: String?, total: Int, used: Int, defaults: UserDefaults, session: URLSession = TrialAccess.plainSession) {
+    init(token: String?, total: Int, used: Int, defaults: UserDefaults, session: URLSession = TrialAccess.plainSession, automatic: Bool = false) {
         self.defaults = defaults; self.session = session; keychain = false
+        self.automatic = automatic
         self.token = token; self.total = total; self.used = used
     }
 
@@ -80,6 +87,8 @@ import Security
     }()
     private struct Status: Decodable {
         let total: Int; let used: Int; let enabled: Bool; let dailyCapReached: Bool; let token: String?
+        var unlimited: Bool? = nil
+        var usageID: String? = nil
     }
     private func request(_ path: String, body: [String: Any]? = nil, authorized: Bool = true) -> URLRequest {
         var request = URLRequest(url: URL(string: Self.relay + path)!, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 15)
@@ -90,10 +99,49 @@ import Security
         }
         return request
     }
-    private var live: Bool { keychain || token == nil }
+    private var live: Bool { automatic }
     private func apply(_ status: Status) {
         total = status.total; used = status.used; enabled = status.enabled; dailyCapReached = status.dailyCapReached
+        unlimited = status.unlimited == true
+        publicUsageID = Self.safePublicID(status.usageID)
         defaults.set(total, forKey: "trial.total.v2"); defaults.set(used, forKey: "trial.used.v2")
+        if unlimited {
+            defaults.set(true, forKey: "access.connected.v1")
+            defaults.set(publicUsageID, forKey: "access.usageID.v1")
+        }
+    }
+
+    /// One registration is shared by launch, foreground refresh and system entry.
+    /// The secret reaches Keychain before the first network request, so a lost
+    /// reply or reinstall restores the same identity instead of creating a new one.
+    @discardableResult func ensureOpenAccess(force: Bool = false) async -> Bool {
+        guard automatic else { return usable }
+        if let connection { return await connection.value }
+        if !force, unlimited, usable { return true }
+        connecting = true
+        let operation = Task { @MainActor [self] in
+            guard let credential = token ?? pendingCredential ?? (keychain ? Self.readOpen() : nil) ?? Self.newCredential() else { return false }
+            pendingCredential = credential
+            if keychain, !Self.storeOpen(credential) { return false }
+            var prepared = request("/v1/trial/device", body: [:], authorized: false)
+            prepared.setValue("Bearer " + credential, forHTTPHeaderField: "Authorization")
+            guard let (data, response) = try? await session.data(for: prepared),
+                  let http = response as? HTTPURLResponse, http.statusCode == 200,
+                  let status = try? JSONDecoder().decode(Status.self, from: data), status.unlimited == true,
+                  Self.safePublicID(status.usageID) != nil else { return false }
+            token = credential; apply(status)
+            return true
+        }
+        connection = operation
+        let result = await operation.value
+        connection = nil; connecting = false
+        return result
+    }
+
+    nonisolated static func safePublicID(_ value: String?) -> String? {
+        guard let value, value.hasPrefix("FWU-"), value.count == 16,
+              value.dropFirst(4).allSatisfy({ "0123456789ABCDEF".contains($0) }) else { return nil }
+        return value
     }
 
     /// The code a friend was given. Spaces, lower case and a missing dash are the relay's to forgive.
@@ -124,6 +172,7 @@ import Security
 
     /// What is left on the pass, from the relay. Called on coming forward and after each lookup.
     func refresh() async {
+        if automatic { await ensureOpenAccess(force: true); return }
         guard hasPass, live else { return }
         guard let (data, response) = try? await session.data(for: request("/v1/trial/pass")), let http = response as? HTTPURLResponse else { return }
         if http.statusCode == 401 { forget(); return }
@@ -144,11 +193,13 @@ import Security
 
     /// From a relay answer's 「X-Fanwai-Remaining」.
     func note(remaining: Int) {
-        guard hasPass, remaining >= 0, remaining <= total else { return }
+        guard hasPass, !unlimited, remaining >= 0, remaining <= total else { return }
         used = total - remaining; defaults.set(used, forKey: "trial.used.v2")
     }
     func forget() {
         token = nil; total = 0; used = 0
+        unlimited = false; publicUsageID = nil
+        defaults.removeObject(forKey: "access.connected.v1"); defaults.removeObject(forKey: "access.usageID.v1")
         if keychain { Self.store(nil) }
         defaults.removeObject(forKey: "trial.total.v2"); defaults.removeObject(forKey: "trial.used.v2")
     }
@@ -185,6 +236,29 @@ import Security
         var q = query()
         q[kSecValueData as String] = Data(value.utf8); q[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
         SecItemAdd(q as CFDictionary, nil)
+    }
+    nonisolated private static func openQuery() -> [String: Any] {
+        var q = query(); q[kSecAttrAccount as String] = "open-access.v1"; return q
+    }
+    nonisolated private static func readOpen() -> String? {
+        var q = openQuery(); q[kSecReturnData as String] = true; q[kSecMatchLimit as String] = kSecMatchLimitOne
+        var item: CFTypeRef?
+        guard SecItemCopyMatching(q as CFDictionary, &item) == errSecSuccess, let data = item as? Data,
+              let value = String(data: data, encoding: .utf8), value.hasPrefix(tokenPrefix), value.count == 68 else { return nil }
+        return value
+    }
+    nonisolated private static func storeOpen(_ value: String) -> Bool {
+        let fields: [String: Any] = [kSecValueData as String: Data(value.utf8),
+            kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly]
+        let updated = SecItemUpdate(openQuery() as CFDictionary, fields as CFDictionary)
+        if updated == errSecSuccess { return true }
+        guard updated == errSecItemNotFound else { return false }
+        return SecItemAdd(openQuery().merging(fields) { _, new in new } as CFDictionary, nil) == errSecSuccess
+    }
+    nonisolated private static func newCredential() -> String? {
+        var bytes = [UInt8](repeating: 0, count: 32)
+        guard SecRandomCopyBytes(kSecRandomDefault, bytes.count, &bytes) == errSecSuccess else { return nil }
+        return tokenPrefix + bytes.map { String(format: "%02x", $0) }.joined()
     }
 }
 

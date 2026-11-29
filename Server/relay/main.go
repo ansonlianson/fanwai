@@ -35,6 +35,8 @@ type Config struct {
 	Enabled           bool            `json:"enabled"`           // the switch: false stops every trial lookup
 	DailySongs        int             `json:"dailySongs"`        // charged lookups per Beijing day, all passes together
 	DailyCostCNY      float64         `json:"dailyCostCNY"`      // estimated spend per Beijing day
+	MonthlyCostCNY    float64         `json:"monthlyCostCNY"`    // zero leaves the month target unset
+	BudgetMode        string          `json:"budgetMode"`        // pause (default), or alert
 	Model             string          `json:"model"`             // the only model the relay will ask for
 	MaxTokens         int             `json:"maxTokens"`         // per chat call
 	ChatPerRun        int             `json:"chatPerRun"`        // calls one lookup may make
@@ -49,7 +51,7 @@ type Config struct {
 }
 
 func defaultConfig() Config {
-	return Config{Enabled: true, DailySongs: 150, DailyCostCNY: 15, Model: "deepseek-flash", MaxTokens: 4000,
+	return Config{Enabled: true, DailySongs: 150, DailyCostCNY: 15, BudgetMode: "pause", Model: "deepseek-flash", MaxTokens: 4000,
 		ChatPerRun: 10, SearchPerRun: 12, FetchPerRun: 6, RunsPerCharge: 3, ChargeMinutes: 15, CacheDays: 7,
 		DevicesPerPass: 3, RedeemPerIPHourly: 12, App: json.RawMessage(`{}`)}
 }
@@ -101,30 +103,38 @@ func (c *configFile) update(change func(*Config)) error {
 // ---------- state ----------
 
 type Pass struct {
-	Code     string    `json:"code"`
-	Label    string    `json:"label"`
-	Total    int       `json:"total"`
-	Used     int       `json:"used"`
-	Devices  []string  `json:"devices"` // sha256 of each token handed out
-	Created  time.Time `json:"created"`
-	LastUsed time.Time `json:"lastUsed,omitempty"`
-	Disabled bool      `json:"disabled,omitempty"`
-	CostCNY  float64   `json:"costCNY"`
-	Source   string    `json:"source"` // "invite" now; "device" once device checks are in
+	Code     string               `json:"code"`
+	Label    string               `json:"label"`
+	Total    int                  `json:"total"`
+	Used     int                  `json:"used"`
+	Devices  []string             `json:"devices"` // sha256 of each token handed out
+	Created  time.Time            `json:"created"`
+	LastUsed time.Time            `json:"lastUsed,omitempty"`
+	Disabled bool                 `json:"disabled,omitempty"`
+	CostCNY  float64              `json:"costCNY"`
+	Source   string               `json:"source"` // legacy invite, or random-credential open access
+	Note     string               `json:"note,omitempty"`
+	Testing  bool                 `json:"testing,omitempty"`
+	Review   bool                 `json:"review,omitempty"`
+	Build    string               `json:"build,omitempty"`
+	Usage    map[string]*UsageDay `json:"usage,omitempty"`
 }
 
 type Day struct {
-	Songs   int     `json:"songs"`
-	CostCNY float64 `json:"costCNY"`
-	Chat    int     `json:"chat"`
-	Search  int     `json:"search"`
-	Fetch   int     `json:"fetch"`
-	Cached  int     `json:"cached"`
+	Songs        int     `json:"songs"`
+	OpenSongs    int     `json:"openSongs,omitempty"`
+	CostCNY      float64 `json:"costCNY"`
+	Chat         int     `json:"chat"`
+	Search       int     `json:"search"`
+	Fetch        int     `json:"fetch"`
+	Cached       int     `json:"cached"`
+	UncertainCNY float64 `json:"uncertainCNY,omitempty"`
 }
 
 type State struct {
-	Passes map[string]*Pass `json:"passes"`
-	Days   map[string]*Day  `json:"days"`
+	Passes       map[string]*Pass            `json:"passes"`
+	Days         map[string]*Day             `json:"days"`
+	Reservations map[string]SpendReservation `json:"reservations,omitempty"`
 }
 
 // One lookup of one song by one pass. It is charged when its first call succeeds; until then it
@@ -138,6 +148,7 @@ type run struct{ chat, search, fetch int }
 
 type Relay struct {
 	feedback *feedbackStore
+	stars    *starStore
 	cfg      *configFile
 	dataDir  string
 	key      string
@@ -155,6 +166,8 @@ type Relay struct {
 	paused   time.Time // upstream refused the key or the account is empty: trial off until then
 	pauseWhy string
 	logMu    sync.Mutex
+	flights  map[string]*sharedCall
+	issuing  map[string][]time.Time
 }
 
 var beijing = time.FixedZone("CST", 8*3600)
@@ -182,6 +195,7 @@ func (r *Relay) load() {
 			r.byToken[d] = code
 		}
 	}
+	r.recoverReservations()
 }
 
 func (r *Relay) save() error {
@@ -224,6 +238,12 @@ func (r *Relay) day() *Day {
 
 // One JSON line per event. Never the key, never a token, never an address (the privacy page says so).
 func (r *Relay) event(fields map[string]any) {
+	// Open access records usage, not a listening or browsing history.
+	if id, _ := fields["pass"].(string); strings.HasPrefix(id, "FWU-") {
+		delete(fields, "song")
+		delete(fields, "title")
+		delete(fields, "run")
+	}
 	fields["t"] = time.Now().In(beijing).Format("2006-01-02T15:04:05.000")
 	line, _ := json.Marshal(fields)
 	r.logMu.Lock()
@@ -243,6 +263,10 @@ func (r *Relay) event(fields map[string]any) {
 const logDays = 90
 
 func (r *Relay) sweep() {
+	r.sweepUsage()
+	if r.stars != nil {
+		r.stars.sweep()
+	}
 	if r.feedback != nil {
 		r.feedback.sweep()
 	}
@@ -352,8 +376,13 @@ func normalCode(s string) string {
 
 func (r *Relay) passView(p *Pass, cfg Config) map[string]any {
 	d := r.day()
-	capped := d.Songs >= cfg.DailySongs || d.CostCNY >= cfg.DailyCostCNY
+	capped := d.Songs-d.OpenSongs >= cfg.DailySongs || (cfg.BudgetMode != "alert" && r.budgetReached(cfg, 0))
 	paused := time.Now().Before(r.paused)
+	if p.Source == "open" {
+		return map[string]any{"total": 0, "used": p.Used, "remaining": 0, "unlimited": true, "usageID": p.Code,
+			"enabled": cfg.Enabled && !paused && !p.Disabled, "dailyCapReached": false,
+			"budgetPaused": cfg.BudgetMode != "alert" && r.budgetReached(cfg, 0)}
+	}
 	left := p.Total - p.Used
 	if left < 0 {
 		left = 0
@@ -450,6 +479,11 @@ func (r *Relay) outcome(w http.ResponseWriter, q *http.Request) {
 		fail(w, 401, "invalid_api_key", "体验码失效了")
 		return
 	}
+	if p.Source == "open" {
+		r.recordOutcome(p.Code, body.Failed == "", body.Build)
+		w.WriteHeader(204)
+		return
+	}
 	title := body.Title
 	if len(title) > 200 {
 		title = title[:200]
@@ -462,11 +496,13 @@ func (r *Relay) outcome(w http.ResponseWriter, q *http.Request) {
 // ---------- the DeepSeek-shaped endpoints ----------
 
 type admitted struct {
-	pass  *Pass
-	label string
-	song  string
-	runID string
-	title string
+	pass        *Pass
+	label       string
+	song        string
+	runID       string
+	title       string
+	reservation string
+	uncertain   bool
 }
 
 // Decides whether this request may go upstream, and counts it against its lookup.
@@ -522,12 +558,12 @@ func (r *Relay) admit(w http.ResponseWriter, q *http.Request, kind string, cfg C
 				pending++
 			}
 		}
-		if p.Used+pending >= p.Total {
+		if p.Source != "open" && p.Used+pending >= p.Total {
 			fail(w, 402, "trial_exhausted", "免费的次数用完了")
 			return nil
 		}
 		d := r.day()
-		if d.Songs >= cfg.DailySongs || d.CostCNY >= cfg.DailyCostCNY {
+		if p.Source != "open" && (d.Songs-d.OpenSongs >= cfg.DailySongs || (cfg.BudgetMode != "alert" && r.budgetReached(cfg, 0))) {
 			fail(w, 429, "trial_daily_cap", "今天的免费额度用完了")
 			return nil
 		}
@@ -538,6 +574,10 @@ func (r *Relay) admit(w http.ResponseWriter, q *http.Request, kind string, cfg C
 	if ru == nil {
 		ru = &run{}
 		c.runs[runID] = ru
+		if p.Source == "open" {
+			r.usageDay(p, today()).Lookups++
+			r.dirty = true
+		}
 	}
 	var n *int
 	var limit int
@@ -565,17 +605,43 @@ func (r *Relay) admit(w http.ResponseWriter, q *http.Request, kind string, cfg C
 func (r *Relay) settle(a *admitted, kind string, cost float64, cached bool) (remaining int) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	d := r.day()
+	billingDay := today()
+	if hold, ok := r.state.Reservations[a.reservation]; ok {
+		billingDay = hold.Day
+		delete(r.state.Reservations, a.reservation)
+	}
+	d := r.state.Days[billingDay]
+	if d == nil {
+		d = &Day{}
+		r.state.Days[billingDay] = d
+	}
 	if c := r.charges[a.pass.Code+"|"+a.song]; c != nil && c.at.IsZero() {
 		c.at = time.Now()
 		a.pass.Used++
 		d.Songs++
+		if a.pass.Source == "open" {
+			d.OpenSongs++
+		}
 		go r.event(map[string]any{"e": "charge", "pass": a.label, "song": a.song, "title": a.title,
 			"used": a.pass.Used, "total": a.pass.Total})
 	}
 	a.pass.CostCNY += cost
 	a.pass.LastUsed = time.Now()
 	d.CostCNY += cost
+	if a.uncertain {
+		d.UncertainCNY += cost
+	}
+	if a.pass.Source == "open" {
+		u := r.usageDay(a.pass, billingDay)
+		u.CostCNY += cost
+		if a.uncertain {
+			u.UncertainCNY += cost
+		}
+		u.Calls++
+		if cached {
+			u.Cached++
+		}
+	}
 	switch {
 	case cached:
 		d.Cached++
@@ -618,7 +684,7 @@ func (r *Relay) cacheWrite(kind, key string, data []byte) {
 }
 
 func (r *Relay) proxy(kind, upstreamPath string, timeout time.Duration) http.HandlerFunc {
-	return func(w http.ResponseWriter, q *http.Request) {
+	return r.deduplicate(kind, func(w http.ResponseWriter, q *http.Request) {
 		cfg := r.cfg.get()
 		if q.Method != http.MethodPost {
 			fail(w, 405, "bad_request", "只接受 POST")
@@ -693,6 +759,16 @@ func (r *Relay) proxy(kind, upstreamPath string, timeout time.Duration) http.Han
 			}
 		}
 		payload, _ := json.Marshal(body)
+		reservation, ok := r.reserveSpend(w, a, kind, payload, cfg)
+		if !ok {
+			return
+		}
+		settled := false
+		defer func() {
+			if !settled {
+				r.finishReservation(reservation, a, 0, false)
+			}
+		}()
 		ctx, cancel := context.WithTimeout(q.Context(), timeout)
 		defer cancel()
 		up, _ := http.NewRequestWithContext(ctx, http.MethodPost, r.upstream+upstreamPath, bytes.NewReader(payload))
@@ -700,13 +776,22 @@ func (r *Relay) proxy(kind, upstreamPath string, timeout time.Duration) http.Han
 		up.Header.Set("Content-Type", "application/json")
 		resp, err := r.client.Do(up)
 		if err != nil {
+			// Once sent, a timeout/cancellation may still have incurred provider cost.
+			r.finishReservation(reservation, a, 0, true)
+			settled = true
 			r.event(map[string]any{"e": kind, "pass": a.label, "song": a.song, "run": a.runID, "status": 0,
 				"ms": time.Since(started).Milliseconds(), "error": "upstream unreachable"})
 			fail(w, 502, "upstream_unreachable", "连不上模型服务")
 			return
 		}
 		defer resp.Body.Close()
-		data, _ := io.ReadAll(io.LimitReader(resp.Body, 6_000_000))
+		data, readErr := io.ReadAll(io.LimitReader(resp.Body, 6_000_000))
+		if readErr != nil || len(data) >= 6_000_000 {
+			r.finishReservation(reservation, a, 0, true)
+			settled = true
+			fail(w, 502, "upstream_incomplete", "模型服务返回不完整，请稍后重试")
+			return
+		}
 		ms := time.Since(started).Milliseconds()
 		if resp.StatusCode == 401 || resp.StatusCode == 402 {
 			// The trial account itself: its key is refused or its balance is gone. Nobody's
@@ -720,30 +805,42 @@ func (r *Relay) proxy(kind, upstreamPath string, timeout time.Duration) http.Han
 		}
 		ev := map[string]any{"e": kind, "pass": a.label, "song": a.song, "run": a.runID, "status": resp.StatusCode, "ms": ms}
 		left := -1
+		actualCost := 0.0
 		if resp.StatusCode >= 200 && resp.StatusCode < 300 {
 			cost := toolCost
 			if kind == "chat" {
 				var reply struct {
-					Usage struct {
+					Usage *struct {
 						Prompt int `json:"prompt_tokens"`
 						Out    int `json:"completion_tokens"`
 						Hit    int `json:"prompt_cache_hit_tokens"`
 						Miss   int `json:"prompt_cache_miss_tokens"`
 					} `json:"usage"`
 				}
-				_ = json.Unmarshal(data, &reply)
-				hit, miss := reply.Usage.Hit, reply.Usage.Miss
-				if hit+miss == 0 {
-					miss = reply.Usage.Prompt
+				if json.Unmarshal(data, &reply) != nil || reply.Usage == nil ||
+					reply.Usage.Prompt < 0 || reply.Usage.Out < 0 || reply.Usage.Hit < 0 || reply.Usage.Miss < 0 ||
+					reply.Usage.Prompt+reply.Usage.Hit+reply.Usage.Miss == 0 || reply.Usage.Out == 0 {
+					// Preserve a useful response, but never treat missing billing data as free.
+					cost = reservationCost(kind, payload, cfg)
+					a.uncertain = true
+					ev["uncertain"] = true
+				} else {
+					hit, miss := reply.Usage.Hit, reply.Usage.Miss
+					if hit+miss == 0 {
+						miss = reply.Usage.Prompt
+					}
+					cost = chatCost(hit, miss, reply.Usage.Out, started)
+					ev["in"], ev["hit"], ev["out"] = hit+miss, hit, reply.Usage.Out
 				}
-				cost = chatCost(hit, miss, reply.Usage.Out, started)
-				ev["in"], ev["hit"], ev["out"] = hit+miss, hit, reply.Usage.Out
 			} else if worthKeeping(kind, data) {
 				r.cacheWrite(kind, cacheKey, data)
 			}
 			ev["cost"] = float64(int(cost*100000+0.5)) / 100000
 			left = r.settle(a, kind, cost, false)
+			actualCost = cost
 		}
+		r.finishReservation(reservation, a, actualCost, false)
+		settled = true
 		r.event(ev)
 		w.Header().Set("Content-Type", "application/json")
 		if left >= 0 {
@@ -751,7 +848,7 @@ func (r *Relay) proxy(kind, upstreamPath string, timeout time.Duration) http.Han
 		}
 		w.WriteHeader(resp.StatusCode)
 		_, _ = w.Write(data)
-	}
+	})
 }
 
 // An empty answer may be the search having a bad moment; only answers with something in them are kept.
@@ -771,6 +868,7 @@ func worthKeeping(kind string, data []byte) bool {
 // ---------- admin (127.0.0.1 only; reached through the fanwai command on the server) ----------
 
 func (r *Relay) admin(mux *http.ServeMux) {
+	r.openAdmin(mux)
 	mux.HandleFunc("/admin/new", func(w http.ResponseWriter, q *http.Request) {
 		var b struct {
 			Label string `json:"label"`
@@ -845,7 +943,9 @@ func (r *Relay) admin(mux *http.ServeMux) {
 		defer r.mu.Unlock()
 		list := make([]*Pass, 0, len(r.state.Passes))
 		for _, p := range r.state.Passes {
-			list = append(list, p)
+			if p.Source != "open" {
+				list = append(list, p)
+			}
 		}
 		sort.Slice(list, func(i, j int) bool { return list[i].Created.Before(list[j].Created) })
 		writeJSON(w, 200, list)
@@ -856,8 +956,10 @@ func (r *Relay) admin(mux *http.ServeMux) {
 		defer r.mu.Unlock()
 		used, total, cost := 0, 0, 0.0
 		for _, p := range r.state.Passes {
-			used += p.Used
-			total += p.Total
+			if p.Source != "open" {
+				used += p.Used
+				total += p.Total
+			}
 			cost += p.CostCNY
 		}
 		pause := ""
@@ -870,9 +972,11 @@ func (r *Relay) admin(mux *http.ServeMux) {
 	})
 	mux.HandleFunc("/admin/config", func(w http.ResponseWriter, q *http.Request) {
 		var b struct {
-			Enabled      *bool    `json:"enabled"`
-			DailySongs   *int     `json:"dailySongs"`
-			DailyCostCNY *float64 `json:"dailyCostCNY"`
+			Enabled        *bool    `json:"enabled"`
+			DailySongs     *int     `json:"dailySongs"`
+			DailyCostCNY   *float64 `json:"dailyCostCNY"`
+			MonthlyCostCNY *float64 `json:"monthlyCostCNY"`
+			BudgetMode     *string  `json:"budgetMode"`
 		}
 		_ = json.NewDecoder(q.Body).Decode(&b)
 		err := r.cfg.update(func(c *Config) {
@@ -884,6 +988,12 @@ func (r *Relay) admin(mux *http.ServeMux) {
 			}
 			if b.DailyCostCNY != nil {
 				c.DailyCostCNY = *b.DailyCostCNY
+			}
+			if b.MonthlyCostCNY != nil {
+				c.MonthlyCostCNY = *b.MonthlyCostCNY
+			}
+			if b.BudgetMode != nil {
+				c.BudgetMode = *b.BudgetMode
 			}
 		})
 		if err != nil {
@@ -923,9 +1033,10 @@ func env(name, fallback string) string {
 func newRelay(configPath, dataDir, key, upstream string) *Relay {
 	r := &Relay{cfg: &configFile{path: configPath}, dataDir: dataDir, key: key,
 		upstream: strings.TrimRight(upstream, "/"), client: &http.Client{Timeout: 130 * time.Second},
-		charges: map[string]*charge{}, redeems: map[string][]time.Time{}, minute: map[string][]time.Time{}}
+		charges: map[string]*charge{}, redeems: map[string][]time.Time{}, minute: map[string][]time.Time{}, flights: map[string]*sharedCall{}, issuing: map[string][]time.Time{}}
 	r.load()
 	r.feedback = newFeedbackStore(dataDir)
+	r.stars = newStarStore(dataDir)
 	return r
 }
 
@@ -934,6 +1045,7 @@ func (r *Relay) routes() http.Handler {
 	public.Handle("/manage/", r.management())
 	public.HandleFunc("/healthz", func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("ok\n")) })
 	public.HandleFunc("/v1/feedback", r.receiveFeedback)
+	public.HandleFunc("/v1/star-events", r.receiveStar)
 	public.HandleFunc("/v1/config", func(w http.ResponseWriter, _ *http.Request) {
 		cfg := r.cfg.get()
 		app := map[string]any{}
@@ -944,15 +1056,14 @@ func (r *Relay) routes() http.Handler {
 		// deviceCheck: free lookups without a code need the phone itself checked
 		// (App Attest + DeviceCheck). Not built yet, and this says so.
 		app["trial"] = map[string]any{"enabled": cfg.Enabled && !paused, "deviceCheck": false}
+		app["openAccess"] = true
 		w.Header().Set("Cache-Control", "public, max-age=300")
 		writeJSON(w, 200, app)
 	})
 	public.HandleFunc("/v1/trial/redeem", r.redeem)
 	public.HandleFunc("/v1/trial/pass", r.passStatus)
 	public.HandleFunc("/v1/trial/outcome", r.outcome)
-	public.HandleFunc("/v1/trial/device", func(w http.ResponseWriter, _ *http.Request) {
-		fail(w, 501, "not_implemented", "设备校验还没接通")
-	})
+	public.HandleFunc("/v1/trial/device", r.installAccess)
 	public.HandleFunc("/ds/chat/completions", r.proxy("chat", "/chat/completions", 110*time.Second))
 	public.HandleFunc("/ds/v1/tools/search", r.proxy("search", "/v1/tools/search", 14*time.Second))
 	public.HandleFunc("/ds/v1/tools/fetch", r.proxy("fetch", "/v1/tools/fetch", 12*time.Second))

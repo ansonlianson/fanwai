@@ -261,6 +261,10 @@ struct ResearchModelConfiguration: Sendable {
     func configuration(checking: Bool = false) -> ResearchModelConfiguration? {
         own(checking: checking) ?? (checking ? nil : trial())
     }
+    func prepareAccess() async {
+        guard own(checking: false) == nil else { return }
+        await pass.ensureOpenAccess()
+    }
     /// A pass goes through the relay with DeepSeek's small model. What it finds is filed where the reader's
     /// own DeepSeek key would file it, so nothing is looked up (and paid for) twice after they add one.
     private func trial() -> ResearchModelConfiguration? {
@@ -268,7 +272,7 @@ struct ResearchModelConfiguration: Sendable {
         return .init(providerID: "trial",
             endpoint: .init(api: .openAI, baseURL: TrialAccess.relay + "/ds", model: passModel, modelsPath: nil),
             credential: .init(value: token), http: TrialRelay.transport(over: http),
-            legacyNamespace: passNamespace, providerName: "体验码", price: nil)
+            legacyNamespace: passNamespace, providerName: pass.unlimited ? "番外" : "体验码", price: nil)
     }
     private func own(checking: Bool) -> ResearchModelConfiguration? {
         guard let endpoint, !endpoint.model.isEmpty, (try? endpoint.url("")) != nil, let credential else { return nil }

@@ -10,8 +10,21 @@ struct PianwaiApp: App {
         // Covers fetched once stay on the device (see LeadArtwork.warm).
         URLCache.shared = URLCache(memoryCapacity: 48 << 20, diskCapacity: 512 << 20)
         let preferences = preferencesForLaunch()
+        UpdateNoticeLaunch.capture(preferences)
         #if DEBUG && targetEnvironment(simulator)
         let arguments = ProcessInfo.processInfo.arguments
+        if arguments.contains("--ui-isolate-data"), arguments.contains("--ui-u37-skip-onboarding") { preferences.set(true, forKey: "onboarding.done.v1") }
+        if preferences !== UserDefaults.standard, arguments.contains("--ui-isolate-data"), arguments.contains("--ui-u36-integration") {
+            let playback = SimulatorPlaybackFixture(mode: .poolJP, track: ("1840141274", "in the pool", "牛尾宪辅"))
+            let library = Library(defaults: preferences, music: playback)
+            library.receivePlayback(playback.snapshot)
+            if let id = library.currentTrack {
+                try? library.catalog.merge(.init(works: [.init(id: id, title: "in the pool", creator: "牛尾宪辅",
+                    kind: "歌曲", art: "pool", detail: "summer’s end", url: "https://music.apple.com/jp/song/1840141274")], relations: []))
+            }
+            LookupRuntime.shared.attach(library)
+            return library
+        }
         if preferences !== UserDefaults.standard, arguments.contains("--ui-isolate-data"), arguments.contains("--ui-platform-fixtures") {
             return Library(defaults: preferences, music: NoApplePlatformFixture())
         }
@@ -57,7 +70,7 @@ struct PianwaiApp: App {
             return library
         }
         #endif
-        return Library(defaults: preferences)
+        return LookupRuntime.shared.libraryForApp(defaults: preferences)
     }
 
     private static func preferencesForLaunch() -> UserDefaults {
@@ -69,6 +82,10 @@ struct PianwaiApp: App {
                let raw = arguments.first(where: { $0.hasPrefix("--ui-platform=") }),
                let platform = PlaybackPlatform(rawValue: String(raw.dropFirst("--ui-platform=".count))) {
                 preferences.set(platform.rawValue, forKey: "playback.platform.v1")
+            }
+            if arguments.contains("--ui-isolate-data"), arguments.contains("--ui-onboarding-done") {
+                preferences.set(true, forKey: "onboarding.done.v1")
+                preferences.set(true, forKey: "domestic.platformAsked")
             }
             return preferences
         }
@@ -114,7 +131,9 @@ struct PianwaiApp: App {
         WindowGroup {
             Group {
                 #if DEBUG && targetEnvironment(simulator)
-                if ProcessInfo.processInfo.arguments.contains("--ui-isolate-data"), ProcessInfo.processInfo.arguments.contains("--ui-u21-artwork") {
+                if ProcessInfo.processInfo.arguments.contains("--ui-isolate-data"), ProcessInfo.processInfo.arguments.contains("--ui-u36-integration") {
+                    U36LookupIntegrationReview()
+                } else if ProcessInfo.processInfo.arguments.contains("--ui-isolate-data"), ProcessInfo.processInfo.arguments.contains("--ui-u21-artwork") {
                     U21ArtworkFixture()
                 } else if ProcessInfo.processInfo.arguments.contains("-designGallery") {
                     DesignGallery()
@@ -124,18 +143,32 @@ struct PianwaiApp: App {
                 #endif
             }
                 .environment(library)
+                .modifier(StarFeedbackConsentPresenter())
                 .environment(\.sourceAvailabilityService, sourceAvailabilityService)
                 .tint(library.visualDirection.accent)
+                .onOpenURL { url in
+                    Task { await LookupCoordinator.shared.handle(url, library: library) }
+                }
                 .onChange(of: scenePhase) { _, phase in
-                    if phase == .active { Task { await ResultFeedbackOutbox.shared.flush() } }
+                    if phase == .active {
+                        LookupCoordinator.shared.openPending(in: library)
+                        Task { await ResultFeedbackOutbox.shared.flush(); await StarFeedbackOutbox.shared.flush() }
+                    } else if phase == .background {
+                        library.flushPendingWritesBeforeTermination()
+                    }
                 }
                 .task {
                     #if DEBUG && targetEnvironment(simulator)
                     if ProcessInfo.processInfo.arguments.contains("-designGallery") || ProcessInfo.processInfo.arguments.contains("--ui-u21-artwork") { return }
                     #endif
+                    LookupRuntime.shared.attach(library)
+                    await LookupActivityController.shared.reconcile(LookupCoordinator.shared.store.records)
+                    LookupCoordinator.shared.openPending(in: library)
                     library.startServices()
                     ResultFeedbackOutbox.shared.start()
+                    StarFeedbackOutbox.shared.start()
                     await ResultFeedbackOutbox.shared.flush()
+                    await StarFeedbackOutbox.shared.flush()
                 }
         }
     }

@@ -8,6 +8,7 @@ User=fanwai
 Group=fanwai
 # DEEPSEEK_API_KEY=... lives in this file only (root, 0600). systemd reads it before dropping to the service user.
 EnvironmentFile=/etc/fanwai/relay.env
+EnvironmentFile=-/etc/fanwai/admin.env
 Environment=FANWAI_CONFIG=/var/lib/fanwai/config.json FANWAI_DATA=/var/lib/fanwai
 ExecStart=/usr/local/bin/fanwai-relay serve
 Restart=always

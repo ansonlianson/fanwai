@@ -51,6 +51,7 @@ struct RelationMapView: View {
     /// Bumped when the card's exact pages arrive, so its third button switches to them.
     @State private var linksRevision = 0
     @State private var versionsFor: String?
+    @State private var sharing: ShareContent?
     @State private var contexts = WorkContextStore.shared
     /// Why the selected work is on the map: its sentence from the page it was found on.
     @State private var cardLead: Lead?
@@ -136,6 +137,7 @@ struct RelationMapView: View {
         .sheet(isPresented: Binding(get: { versionsFor != nil }, set: { if !$0 { versionsFor = nil } })) {
             if let id = versionsFor { RecordingPicker(entityID: id) }
         }
+        .sheet(item: $sharing) { SharePreview(content: $0) }
         .onChange(of: map) { _, state in store.save(state) }
         .onChange(of: scenePhase) { _, phase in if phase != .active { store.save(map) } }
         .onDisappear { store.save(map); work.forEach { $0.cancel() }; work.removeAll() }
@@ -449,6 +451,12 @@ extension RelationMapView {
         guard let qid = work.knowledgeID, let context = contexts.values[qid], context.introductionSource != nil else { return nil }
         return context.readingExcerpt ?? context.introduction
     }
+    private func starCapture(_ entity: SeedGraph.Entity) -> StarFeedbackCapture {
+        let lead = cardLeadFor == entity.id ? cardLead : nil
+        let detail = isDynamic && entity.id != root ? lead.map { $0.label + " · " + $0.why } : introduction(entity)
+        return .capture(entity, library: library, research: research, map: map,
+            detail: detail ?? "", relation: lead?.label ?? map.nodes[entity.id]?.label ?? "", surface: "relation-map")
+    }
     private func focusCard(_ entity: SeedGraph.Entity) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(alignment: .center, spacing: 10) {
@@ -463,9 +471,15 @@ extension RelationMapView {
                         }.frame(maxWidth: .infinity, alignment: .leading)
                     }.contentShape(.rect)
                 }.buttonStyle(.plain).accessibilityIdentifier("map-card-open")
+                if ShareCapture.canShare(ids: shareWorkIDs(entity.id), library: library) {
+                    Button {
+                        sharing = ShareCapture.relation(ids: shareWorkIDs(entity.id), library: library)
+                    } label: { Image(systemName: "square.and.arrow.up").frame(width: 40, height: 40).contentShape(.rect) }
+                        .buttonStyle(.plain).accessibilityLabel("分享关联").accessibilityIdentifier("map-card-share")
+                }
                 // Every song on the map, the one it starts from included, is starred from its card.
                 if entity.kind.isMusic {
-                    ShopStarAction(entity: entity, onSave: onSave).font(.system(size: 19)).frame(width: 40, height: 40)
+                    ShopStarAction(entity: entity, onSave: onSave, onCapture: { starCapture(entity) }).font(.system(size: 19)).frame(width: 40, height: 40)
                 }
             }
             if isDynamic, let lead = cardLead, cardLeadFor == entity.id, entity.id != root {
@@ -601,6 +615,9 @@ extension RelationMapView {
                                     }
                                 }.buttonStyle(.plain).accessibilityIdentifier("map-list-" + entity.id)
                                 Menu {
+                                    if ShareCapture.canShare(path: [listRoot, entity.id], library: library) {
+                                        Button("分享", systemImage: "square.and.arrow.up") { sharing = ShareCapture.relation(path: [listRoot, entity.id], library: library) }
+                                    }
                                     ForEach(actions(entity), id: \.self) { action in
                                         Button(menuTitle(action, entity)) { perform(action, on: entity) }.disabled(!available(action, entity))
                                     }
@@ -622,6 +639,21 @@ extension RelationMapView {
     }
     private func actions(_ entity: SeedGraph.Entity) -> [String] {
         EntityActions.labels(entity, library: library).filter { !isDynamic || $0 != "看全部作品" }
+    }
+    private func sharePath(_ id: String) -> [String] {
+        guard id != root else { return [] }
+        let path = map.path(to: id)
+        return path.count >= 2 ? path : [root, id]
+    }
+    private func shareWorkIDs(_ id: String) -> [WorkID] {
+        sharePath(id).enumerated().map { index, raw in
+            // The map canonicalizes non-root node keys. They are already catalog
+            // IDs: `animenz` here is the video, not the seed's same-named person.
+            if index > 0, let key = WorkID(rawValue: raw), library.catalog.works[library.catalog.canonicalID(for: key)] != nil {
+                return key
+            }
+            return SeedLibraryBridge.workID(raw)
+        }
     }
     private func completed(_ action: String, _ entity: SeedGraph.Entity) -> Bool {
         if action == "下一首播放" { return queuedIDs.contains(entity.id) }

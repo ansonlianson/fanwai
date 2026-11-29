@@ -283,8 +283,10 @@ final class Library {
          arguments: [String] = ProcessInfo.processInfo.arguments,
          catalog: CatalogStore = .shared,
          music: any MusicPlaybackClient = MusicPlaybackService(),
-         domesticCatalog: DomesticMusicCatalog = .shared) {
+         domesticCatalog: DomesticMusicCatalog = .shared,
+         starFeedback: StarFeedbackOutbox? = nil) {
         self.catalog = catalog
+        starFeedbackOverride = starFeedback
         self.music = music
         self.domesticCatalog = domesticCatalog
         crateExploration = CrateExploration(defaults: defaults)
@@ -916,12 +918,30 @@ final class Library {
             if collectionPath.last != .work(id) { collectionPath.append(.work(id)) }
         } else if path.last != .work(id) { path.append(.work(id)) }
     }
+    @ObservationIgnored private var starFeedbackContext: StarFeedbackCapture?
+    @ObservationIgnored private var starFeedbackOverride: StarFeedbackOutbox?
+    func withStarFeedback(_ context: StarFeedbackCapture?, perform: () -> Void) {
+        let previous = starFeedbackContext
+        starFeedbackContext = context
+        defer { starFeedbackContext = previous }
+        perform()
+    }
     func toggleSaved(_ rawID: WorkID) {
         let id = catalog.canonicalID(for: rawID)
+        let prior = saved
+        let outbox = starFeedbackOverride ?? StarFeedbackOutbox.shared
+        let capture = outbox.shouldCapture && !restoring && !demoMode && !navigationFixtureActive
+            ? starFeedbackContext ?? StarFeedbackCapture.capture(SeedLibraryBridge.entity(for: id, in: self), library: self)
+            : nil
         saved = catalog.canonicalIDs(saved)
         if saved.contains(id) { saved.removeAll { $0 == id } }
         else { saved.insert(id, at: 0) }
         persist()
+        // This explicit user action is durable before acknowledging it to the
+        // feedback queue; restoration and identity merges never call record().
+        flushPendingWritesBeforeTermination()
+        if persistenceError != nil { saved = prior; return }
+        if let capture { outbox.record(capture, saved: saved.contains(id)) }
     }
     func toggleLater(_ rawID: WorkID) {
         let id = catalog.canonicalID(for: rawID)

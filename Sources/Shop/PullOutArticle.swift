@@ -26,6 +26,7 @@ struct PullOutArticle<Header: View, Empty: View>: View {
     @State private var restoreTask: Task<Void, Never>?
     @State private var waitingForTop = false
     @State private var dragMode: ReaderVerticalPan.Mode?
+    @State private var sharing: ShareContent?
     private var snapshot: PullOutStorySnapshot? { reader.pinned ?? current }
     private var cardTop: CGFloat { restTitleTop - 20 }
     private var travel: CGFloat { max(1, restTitleTop - expandedTitleTop) }
@@ -43,7 +44,9 @@ struct PullOutArticle<Header: View, Empty: View>: View {
                                     .padding(.top, 16).accessibilityIdentifier("story-subject")
                             }
                             let links = StoryInteractionPolicy.links(selected.story, subjectID: selected.subject, library: library)
-                            PullOutLinkedText(text: selected.story.body, links: links, size: bodySize, onName: { onName($0, selected.story.source) })
+                            PullOutLinkedText(text: selected.story.body, links: links, size: bodySize, onName: { onName($0, selected.story.source) }, onShare: { excerpt in
+                                sharing = ShareCapture.story(selected.story, subjectID: selected.subject, excerpt: excerpt, library: library)
+                            })
                                 .padding(.top, selected.scope == nil ? 16 : 6)
                             if let photo { StoryPrintPhoto(photo: photo).padding(.top, 24) }
                             StoryReadingFooter(story: selected.story, links: links, onName: { onName($0, selected.story.source) }).padding(.top, 22)
@@ -107,6 +110,7 @@ struct PullOutArticle<Header: View, Empty: View>: View {
             let p = reader.progress; reader.travel = value
             withoutAnimation { reader.move(to: p * value) }
         }
+        .sheet(item: $sharing) { SharePreview(content: $0) }
     }
 
     private func restoreAfterLayout() {
@@ -285,8 +289,15 @@ struct ReaderVerticalPan: UIGestureRecognizerRepresentable {
         var mode: Mode?
         var start: CGFloat = 0
         var touchY: CGFloat = 0
+        weak var touchedText: UITextView?
         init(_ parent: ReaderVerticalPan) { self.parent = parent }
         func gestureRecognizer(_ recognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+            touchedText = nil
+            var view = touch.view
+            while let current = view {
+                if let text = current as? UITextView { touchedText = text; break }
+                view = current.superview
+            }
             touchY = touch.location(in: nil).y
             if let scroll = parent.reader.scrollView {
                 atTopOnTouch = scroll.contentOffset.y + scroll.adjustedContentInset.top <= 0.5
@@ -294,6 +305,7 @@ struct ReaderVerticalPan: UIGestureRecognizerRepresentable {
             return true
         }
         func gestureRecognizerShouldBegin(_ recognizer: UIGestureRecognizer) -> Bool {
+            if let touchedText, touchedText.selectedRange.length > 0 { return false }
             guard parent.reader.canExpand, let pan = recognizer as? UIPanGestureRecognizer else { return false }
             var v = pan.translation(in: nil); if v == .zero { v = pan.velocity(in: nil) }
             guard abs(v.y) > 1.5 * abs(v.x) else { return false }
@@ -319,9 +331,12 @@ struct PullOutLinkedText: UIViewRepresentable {
     let links: StoryTextLinks
     let size: CGFloat
     let onName: (StoryTextLinks.Target) -> Void
+    var onShare: ((String) -> Void)? = nil
     func makeCoordinator() -> Coordinator { Coordinator(self) }
     func makeUIView(context: Context) -> UITextView {
-        let view = UITextView(); view.isEditable = false; view.isScrollEnabled = false
+        let view = StorySelectionTextView(); view.isEditable = false; view.isScrollEnabled = false
+        view.isSelectable = true
+        view.installSharingInteraction()
         view.backgroundColor = .clear; view.textContainerInset = .zero; view.textContainer.lineFragmentPadding = 0
         view.delegate = context.coordinator; view.accessibilityIdentifier = "story-full-body"
         view.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
@@ -329,6 +344,7 @@ struct PullOutLinkedText: UIViewRepresentable {
     }
     func updateUIView(_ view: UITextView, context: Context) {
         context.coordinator.parent = self
+        (view as? StorySelectionTextView)?.onShare = onShare
         guard context.coordinator.text != text || context.coordinator.targets != links.targets || context.coordinator.size != size else { return }
         context.coordinator.text = text; context.coordinator.targets = links.targets; context.coordinator.size = size
         let clean = StoryTextPresentation.clean(text), value = NSMutableAttributedString(string: clean)
@@ -358,5 +374,67 @@ struct PullOutLinkedText: UIViewRepresentable {
             if let target = parent.links.target(for: URL) { parent.onName(target) }
             return false
         }
+        func textViewDidChangeSelection(_ textView: UITextView) { (textView as? StorySelectionTextView)?.selectionChanged() }
+    }
+}
+
+/// Suppress the system's plain-text share action; the native menu uses our card action.
+private final class StorySelectionTextView: UITextView, @preconcurrency UIEditMenuInteractionDelegate, @preconcurrency UIGestureRecognizerDelegate {
+    var onShare: ((String) -> Void)?
+    private lazy var sharingMenu = UIEditMenuInteraction(delegate: self)
+    private var selectionTask: Task<Void, Never>?
+    private var installedMenu = false
+    private var pressing = false
+    func installSharingInteraction() {
+        guard !installedMenu else { return }
+        addInteraction(sharingMenu); installedMenu = true
+        let press = UILongPressGestureRecognizer(target: self, action: #selector(selectionPress(_:)))
+        press.minimumPressDuration = 0.45; press.cancelsTouchesInView = false; press.delegate = self
+        addGestureRecognizer(press)
+    }
+    @objc private func selectionPress(_ press: UILongPressGestureRecognizer) {
+        pressing = press.state == .began || press.state == .changed
+        if press.state == .ended || press.state == .cancelled { selectionChanged() }
+    }
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer) -> Bool { true }
+    func selectionChanged() {
+        selectionTask?.cancel()
+        guard onShare != nil, selectedRange.length > 0 else { sharingMenu.dismissMenu(); return }
+        selectionTask = Task { @MainActor [weak self] in
+            // Let UIKit finish its long press / handle drag before presenting the
+            // card actions. Presenting while the finger is down is replaced by
+            // the text interaction's default menu when that gesture ends.
+            while let self, self.pressing || self.hasActiveSelectionGesture {
+                try? await Task.sleep(for: .milliseconds(50))
+                guard !Task.isCancelled else { return }
+            }
+            try? await Task.sleep(for: .milliseconds(180))
+            guard !Task.isCancelled, let self, self.window != nil, self.selectedRange.length > 0, let range = self.selectedTextRange else { return }
+            let target = self.firstRect(for: range)
+            self.sharingMenu.presentEditMenu(with: .init(identifier: "story-selection" as NSString, sourcePoint: CGPoint(x: target.midX, y: target.minY)))
+        }
+    }
+    func editMenuInteraction(_ interaction: UIEditMenuInteraction, menuFor configuration: UIEditMenuConfiguration, suggestedActions: [UIMenuElement]) -> UIMenu? {
+        guard let excerpt = StoryShareSnapshot.excerpt(in: text ?? "", range: selectedRange), let onShare else { return nil }
+        let copy = UIAction(title: "复制", image: UIImage(systemName: "doc.on.doc")) { _ in UIPasteboard.general.string = excerpt }
+        let select = UIAction(title: "全选") { [weak self] _ in self?.selectAll(nil) }
+        let share = UIAction(title: "分享", image: UIImage(systemName: "square.and.arrow.up")) { [weak self] _ in self?.sharingMenu.dismissMenu(); onShare(excerpt) }
+        return UIMenu(children: selectedRange.length == (text ?? "").utf16.count ? [copy, share] : [copy, select, share])
+    }
+    func editMenuInteraction(_ interaction: UIEditMenuInteraction, targetRectFor configuration: UIEditMenuConfiguration) -> CGRect {
+        selectedTextRange.map { firstRect(for: $0) } ?? .null
+    }
+    override func canPerformAction(_ action: Selector, withSender sender: Any?) -> Bool {
+        // Our native edit menu owns these actions; suppress the competing default menu.
+        if onShare != nil { return false }
+        return super.canPerformAction(action, withSender: sender)
+    }
+    override func didMoveToWindow() { super.didMoveToWindow(); if window == nil { selectionTask?.cancel(); sharingMenu.dismissMenu() } }
+    private var hasActiveSelectionGesture: Bool {
+        func active(_ view: UIView) -> Bool {
+            if (view.gestureRecognizers ?? []).contains(where: { $0.state == .began || $0.state == .changed }) { return true }
+            return view.subviews.contains(where: active)
+        }
+        return active(self)
     }
 }

@@ -37,6 +37,7 @@ struct ShopNowPage: View, @MainActor Equatable {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(PullOutReaders.self) private var readers
     @Environment(\.playbackTop) private var playbackTop
+    @Environment(\.shopUtilityPresentation) private var utility
     @State private var visit = ShopBinVisit()
     @State private var feedbackDraft: ResultFeedbackDraft?
     @State private var feedbackMessage: String?
@@ -88,7 +89,8 @@ struct ShopNowPage: View, @MainActor Equatable {
                 PullOutSceneLayer(reader: reader, layer: .hero, travel: distance, cabinetExit: 0, reduceMotion: PianwaiRuntime.reduceMotion(reduceMotion)) {
                     ShopPageHeroRegion(entity: entity, isCurrent: isCurrent, isPlaying: isPlaying, idle: idle, k: k, r: r)
                 }
-                ShopPageArticleRegion(entity: entity, isCurrent: isCurrent, idle: idle, queuedIDs: queuedIDs, savedIDs: savedIDs,
+                ShopPageArticleRegion(entity: entity, isCurrent: isCurrent, visit: visit,
+                    onFeedback: { feedbackDraft = .init(snapshot: $0) }, idle: idle, queuedIDs: queuedIDs, savedIDs: savedIDs,
                     onStoryName: onStoryName, onReadingName: onReadingName, onNext: onNext, onSave: onSave,
                     onWorks: onWorks, onRetry: onRetry, onCreator: onCreator,
                     width: W, height: geo.size.height, restTop: restTop, expandedTop: expandedTop, binY: binY,
@@ -123,9 +125,11 @@ struct ShopNowPage: View, @MainActor Equatable {
         }
         .sheet(item: $feedbackDraft) { draft in
             ResultFeedbackSheet(draft: draft) { outcome in
-                feedbackMessage = outcome == .queued ? "已保存，稍后发送" : "已收到"
+                feedbackMessage = outcome == .queued ? "已保存，联网后发送" : "已收到"
             }
         }
+        .onChange(of: feedbackDraft?.id) { _, value in utility?.anotherSheetPresented = value != nil }
+        .onDisappear { if feedbackDraft != nil { utility?.anotherSheetPresented = false } }
         .overlay(alignment: .bottom) {
             if let feedbackMessage {
                 Text(feedbackMessage).font(.subheadline).foregroundStyle(ShopStyle.ink)
@@ -239,6 +243,7 @@ private struct ShopPageBinRegion: View {
     @Environment(StoryModelSettings.self) private var storySettings
     @State private var confirmingDeep = false
     @State private var annotating: String?
+    @State private var sharing: ShareContent?
     @State private var prefetch = NextWorkPrefetch.shared
     @State private var derived = ShopPageDerivedCache()
     @State private var selections = ShopSelectionCache()
@@ -247,7 +252,6 @@ private struct ShopPageBinRegion: View {
     /// the lookup ends with nothing (anson 11-18 17:30).
     @State private var departing: [ShopBinEntry] = []
     @State private var departed = false
-    @State private var emptied = 0
     @State private var sawLoading = false
     private var isSeed: Bool { SeedNowContent.contains(entity.id) && RecordShopArtReview.current == nil }
     private var storyLoading: Bool { isSeed ? stories.isLoading(entity.id) : research.state(entity.id) == .loading }
@@ -348,11 +352,9 @@ private struct ShopPageBinRegion: View {
                     try? await Task.sleep(for: .milliseconds(40))
                     departed = true
                     try? await Task.sleep(for: .milliseconds(820))
-                    emptied += 1
                     departing = []
                 }
             }
-            .sensoryFeedback(.impact(weight: .light, intensity: 0.6), trigger: emptied)
             .task(id: prefetchKey) {
                 guard !isSeed, scenePhase == .active, !storyLoading else { return }
                 await prefetch.prepare(next, root: catalogID, library: library, research: research)
@@ -416,10 +418,17 @@ private struct ShopPageBinRegion: View {
         }
         .accessibilityElement(children: .contain).accessibilityIdentifier("shop-bin")
         .accessibilityValue(storyLoading ? "正在查找" : inventory.isEmpty && ready ? "暂无关联作品" : "")
+        .sheet(item: $sharing) { SharePreview(content: $0) }
     }
 
     private func noteActions(_ item: CrateItem) -> [ShopNoteAction] {
         var actions = [ShopNoteAction(title: "打开", symbol: "arrow.up.right") { onOpen(item, item.id) }]
+        if ShareCapture.canShare(path: item.path, library: library) {
+            actions.append(ShopNoteAction(title: "分享", symbol: "square.and.arrow.up") {
+                let captured = ShareCapture.relation(path: item.path, library: library)
+                annotating = nil; sharing = captured
+            })
+        }
         let saved = effectiveSavedIDs.contains(item.id)
         if item.entity.kind.isMusic {
             let work = library.catalog.work(SeedLibraryBridge.workID(item.id))
@@ -436,7 +445,10 @@ private struct ShopPageBinRegion: View {
             }
             if work.isSong || work.isAlbum || work.isMusicWork {
                 actions.append(ShopNoteAction(title: saved ? "已收藏" : "收藏", symbol: WorkVerb.symbol("收藏", saved: saved)) {
-                    if saved { SeedLibraryBridge.unsave(item.entity, in: library) } else { onSave(item.entity) }
+                    library.withStarFeedback(.capture(item.entity, library: library, research: research,
+                        detail: item.note, relation: item.relation, surface: "work-page")) {
+                        if saved { SeedLibraryBridge.unsave(item.entity, in: library) } else { onSave(item.entity) }
+                    }
                 })
             }
         } else if let verb = WorkVerb.save(item.entity.kind) {
@@ -469,6 +481,8 @@ private struct ShopPageGraphAction: View {
 private struct ShopPageArticleRegion: View {
     let entity: SeedGraph.Entity
     let isCurrent: Bool
+    let visit: ShopBinVisit
+    let onFeedback: (ResultFeedbackSnapshot) -> Void
     let idle: Bool
     let queuedIDs: Set<String>
     let savedIDs: Set<String>
@@ -492,7 +506,6 @@ private struct ShopPageArticleRegion: View {
     @Environment(StoryModelSettings.self) private var storySettings
     @ScaledMetric(relativeTo: .body) private var headerSize: CGFloat = 26
     @State private var showingModelSettings = false
-    @State private var showingModelSetup = false
     @State private var trial = TrialAccess.shared
     @State private var confirmingDeep = false
     /// The lookup ran while this page was open, so its outcome arrives with a little motion.
@@ -517,14 +530,6 @@ private struct ShopPageArticleRegion: View {
             .id(entity.id)
             .sheet(isPresented: $showingModelSettings) { SettingsView() }
             .onChange(of: storyLoading, initial: true) { _, loading in if loading { sawLoading = true } }
-            // No model yet: the first run's model step, in the same look (ONBOARDING §2).
-            .fullScreenCover(isPresented: $showingModelSetup) {
-                OnboardingFlow(start: .model) { outcome in
-                    showingModelSetup = false
-                    if outcome != .later { onRetry() }
-                }
-                .environment(library).environment(storySettings)
-            }
     }
     /// The verified cover of a card this story names first (StoryPhoto, P1).
     private var storyPhoto: StoryPhoto? {
@@ -591,19 +596,15 @@ private struct ShopPageArticleRegion: View {
             // key/pass changes while it is in flight.
             DiscoveryProgressView(job: job)
         } else if !isSeed, !storySettings.hasKey, !trial.usable, !(trial.hasPass && storyLoading) {
-            // Nothing to look this song up with: the line says what is missing and opens the model step.
-            // A 体验码 pass says why it cannot be used now (run out, switched off, the day's lookups gone).
             HStack(spacing: 4) {
-                if !trial.hasPass {
-                    Text("接一个大模型就能查幕后 ·").foregroundStyle(ArtworkPalette.tx3)
-                    Button("去接") { showingModelSetup = true }.buttonStyle(.plain).foregroundStyle(ShopNowPage.accent)
-                } else {
-                    Text((trial.remaining == 0 ? "体验码的 \(trial.total) 首查完了" : trial.dailyCapReached ? "今天的免费额度用完了，明天再来" : "免费体验暂停了") + " ·")
-                        .foregroundStyle(ArtworkPalette.tx3)
-                    Button("接自己的大模型") { showingModelSetup = true }.buttonStyle(.plain).foregroundStyle(ShopNowPage.accent)
+                Text(trial.connecting ? "正在连接查找服务" : "暂时连不上查找服务 ·")
+                    .foregroundStyle(ArtworkPalette.tx3)
+                if !trial.connecting {
+                    Button("重试") { Task { await trial.ensureOpenAccess(); onRetry() } }
+                        .buttonStyle(.plain).foregroundStyle(ShopNowPage.accent)
                 }
             }
-            .font(.system(size: 13)).accessibilityIdentifier("discovery-model-settings")
+            .font(.system(size: 13)).accessibilityIdentifier("discovery-service-retry")
         } else if storyLoading || (!isSeed && research.state(entity.id) == nil) {
             // The destination can draw before its transition has started the
             // lookup. Unknown is still waiting, never a completed empty page.
@@ -615,7 +616,6 @@ private struct ShopPageArticleRegion: View {
                     statusAction(job.phase == .stopped ? "已停止" : "查到一半停了", action: "接着查")
                 case .failed:
                     if let reason = job.failure, reason != .network {
-                        // The reader's own service refused: name it, and where to fix it.
                         let provider = storySettings.preset?.name ?? ""
                         HStack(spacing: 4) {
                             Text(reason.line(provider: provider) + " ·").foregroundStyle(ArtworkPalette.tx3)
@@ -625,8 +625,11 @@ private struct ShopPageArticleRegion: View {
                                 Button("去设置") { showingModelSettings = true }.buttonStyle(.plain).foregroundStyle(ShopNowPage.accent)
                             }
                         }.font(.system(size: 13)).accessibilityIdentifier("discovery-provider-failure")
-                    } else if job.failures >= 2, Date().timeIntervalSince(job.startedAt) < 1800 {
-                        Text("刚才两次都没连上，过会儿再查").font(.system(size: 13)).foregroundStyle(ArtworkPalette.tx3)
+                        if isCurrent { ResultFeedbackRecovery(canRetry: false, onRetry: onRetry, onFeedback: openFeedback) }
+                    } else if isCurrent {
+                        let cooling = job.failures >= 2 && Date().timeIntervalSince(job.startedAt) < 1800
+                        ResultFeedbackRecovery(message: cooling ? "刚才两次都没连上，过会儿再查" : "没连上资料",
+                            canRetry: !cooling, onRetry: onRetry, onFeedback: openFeedback)
                     } else { statusAction("没连上资料", action: "重查") }
                 case .done:
                     if job.storyResult == .notAsked {
@@ -634,32 +637,39 @@ private struct ShopPageArticleRegion: View {
                             .font(.system(size: 13)).foregroundStyle(ShopNowPage.accent).accessibilityIdentifier("discovery-start")
                     } else if introductionStory != nil {
                         // A Wikipedia opening stands in for the story: one quiet line above it.
-                        HStack(spacing: 4) {
-                            Text(job.storyResult == .rejected ? "写出的幕后没通过出处核对" : "没找到有出处的幕后")
-                                .foregroundStyle(ArtworkPalette.tx3).accessibilityIdentifier("discovery-no-story")
-                            if DeepDiveConfirmation.available(entity, hasModel: storySettings.hasKey, library: library, research: research) {
-                                Text("·").foregroundStyle(ArtworkPalette.tx3)
-                                Button("深挖") { confirmingDeep = true }.buttonStyle(.plain).foregroundStyle(ShopNowPage.accent)
-                                    .accessibilityIdentifier("lead-deep")
-                            }
-                        }.font(.system(size: 13))
+                        Text(job.storyResult == .rejected ? "写出的幕后没通过出处核对" : "没找到有出处的幕后")
+                            .font(.system(size: 13)).foregroundStyle(ArtworkPalette.tx3).accessibilityIdentifier("discovery-no-story")
+                        ResultFeedbackFooter(pages: research.pagesRead(entity.id, library: library),
+                            deep: DeepDiveConfirmation.available(entity, hasModel: storySettings.hasKey, library: library, research: research),
+                            onDeep: { confirmingDeep = true }, onFeedback: feedbackAction)
                     } else {
                         // 什么都没查到 (anson 11-18 17:30): one plain sentence where the story stands, how many
                         // pages were looked through, and 深挖 where 更多 sits. Nothing is made up to fill it.
                         NothingFoundNote(sentence: NothingFound.sentence(entity, rejected: job.storyResult == .rejected),
                             pages: research.pagesRead(entity.id, library: library),
                             deep: DeepDiveConfirmation.available(entity, hasModel: storySettings.hasKey, library: library, research: research),
-                            animated: sawLoading) { confirmingDeep = true }
+                            animated: sawLoading, onFeedback: feedbackAction) { confirmingDeep = true }
                     }
                 default: EmptyView()
                 }
             } else if research.isContextOnly(entity.id) || research.state(entity.id) == .ready {
                 Button("查幕后和更多关联 ›", action: onRetry).buttonStyle(.plain)
                     .font(.system(size: 13)).foregroundStyle(ShopNowPage.accent).accessibilityIdentifier("discovery-start")
-            } else if researchFailed { statusAction("没连上资料", action: "重查") }
+            } else if researchFailed {
+                if isCurrent { ResultFeedbackRecovery(message: "没连上资料", onRetry: onRetry, onFeedback: openFeedback) }
+                else { statusAction("没连上资料", action: "重查") }
+            }
         }
         }
         .modifier(DeepDiveConfirmation(entity: entity, isPresented: $confirmingDeep))
+    }
+    private var feedbackAction: (() -> Void)? {
+        guard isCurrent else { return nil }
+        return { openFeedback() }
+    }
+    private func openFeedback() {
+        onFeedback(ShopFeedbackCapture.snapshot(entity: entity, visit: visit, library: library,
+            research: research, stories: stories, readers: readers))
     }
     private func statusAction(_ text: String, action: String) -> some View {
         HStack(spacing: 4) {
@@ -708,10 +718,11 @@ private struct NothingFoundNote: View {
     let pages: Int
     let deep: Bool
     let onDeep: () -> Void
+    let onFeedback: (() -> Void)?
     @ScaledMetric(relativeTo: .body) private var preferredBody: CGFloat = 16
     @State private var visible: Bool
-    init(sentence: String, pages: Int, deep: Bool, animated: Bool, onDeep: @escaping () -> Void) {
-        self.sentence = sentence; self.pages = pages; self.deep = deep; self.onDeep = onDeep
+    init(sentence: String, pages: Int, deep: Bool, animated: Bool, onFeedback: (() -> Void)? = nil, onDeep: @escaping () -> Void) {
+        self.sentence = sentence; self.pages = pages; self.deep = deep; self.onDeep = onDeep; self.onFeedback = onFeedback
         _visible = State(initialValue: !animated)
     }
     var body: some View {
@@ -721,23 +732,7 @@ private struct NothingFoundNote: View {
                 .foregroundStyle(ShopStyle.ink.opacity(0.66))
                 .fixedSize(horizontal: false, vertical: true)
                 .accessibilityIdentifier("discovery-no-story")
-            if pages > 0 || deep {
-                Rectangle().fill(ShopStyle.line).frame(height: 0.5).padding(.top, 20)
-                HStack(alignment: .firstTextBaseline, spacing: 12) {
-                    if pages > 0 {
-                        Text("翻过 \(pages) 个网页").font(.system(size: small)).foregroundStyle(ShopStyle.tertiary)
-                            .accessibilityIdentifier("discovery-pages-read")
-                    }
-                    Spacer(minLength: 0)
-                    if deep {
-                        Button("深挖", action: onDeep).buttonStyle(.plain)
-                            .font(.system(size: small, weight: .semibold)).foregroundStyle(ShopStyle.accent)
-                            .frame(minWidth: 44, minHeight: 44, alignment: .trailing).contentShape(.rect)
-                            .accessibilityIdentifier("lead-deep")
-                    }
-                }
-                .frame(minHeight: 44)
-            }
+            ResultFeedbackFooter(pages: pages, deep: deep, onDeep: onDeep, onFeedback: onFeedback)
         }
         .opacity(visible ? 1 : 0)
         .onAppear {
@@ -760,6 +755,7 @@ private struct ShopPageMenuRegion: View {
     @Environment(LeadResearch.self) private var research
     @Environment(OnDemandStories.self) private var stories
     @Environment(PullOutReaders.self) private var readers
+    @Environment(\.shopUtilityPresentation) private var utility
     private var isSeed: Bool { SeedNowContent.contains(entity.id) && RecordShopArtReview.current == nil }
     private var storyLoading: Bool { !isSeed && research.state(entity.id) == .loading }
     private var catalogID: WorkID { library.catalog.canonicalID(for: SeedLibraryBridge.workID(entity.id)) }
@@ -768,21 +764,35 @@ private struct ShopPageMenuRegion: View {
                      canSave: false,
                      needsConnection: library.playbackPlatform == .apple && !library.musicConnected,
                      listenTitle: library.playbackPlatform.listenTitle,
-                     appleURL: EntityActions.destination("在 Apple Music 打开", entity, library: library),
+                     appleURL: library.playbackPlatform == .apple ? EntityActions.destination("在 Apple Music 打开", entity, library: library) : nil,
                      listenID: EntityActions.playbackID(entity, library: library),
                      canRefresh: !isSeed && research.state(entity.id) != .loading,
                      isLoading: !isSeed && storyLoading,
-                     hasSources: !library.catalog.relations(touching: catalogID).isEmpty,
+                     hasSources: !feedbackEnabled && !library.catalog.relations(touching: catalogID).isEmpty,
                      onConnect: { Task { await library.connectMusic() } },
                      onNext: { onNext(entity) }, onSave: { onSave(entity) }, onRetry: onRetry,
                      onSources: { library.sourceSheet = catalogID }, onStop: { research.stop(entity.id) },
                      usageLine: isSeed ? nil : UsageLedger.shared.latest(for: entity.id).map { "上次查找 " + UsageLedger.amount($0) },
-                     feedbackContextID: entity.id, onFeedback: feedbackEnabled ? { onFeedback(captureFeedback()) } : nil)
+                     feedbackContextID: entity.id, onFeedback: feedbackEnabled ? { onFeedback(captureFeedback()) } : nil,
+                     onSettings: feedbackEnabled ? { utility?.show(.settings) } : nil,
+                     onContact: feedbackEnabled ? { utility?.show(.contact) } : nil,
+                     onUpdate: feedbackEnabled ? { utility?.show(.update) } : nil)
             .equatable()
     }
 
     // Resolve only on the tap; the menu keeps its stable, non-observing body.
     private func captureFeedback() -> ResultFeedbackSnapshot {
+        ShopFeedbackCapture.snapshot(entity: entity, visit: visit, library: library,
+            research: research, stories: stories, readers: readers)
+    }
+}
+
+/// Both entry points freeze the same visible result, resolved only when tapped.
+@MainActor private enum ShopFeedbackCapture {
+    static func snapshot(entity: SeedGraph.Entity, visit: ShopBinVisit, library: Library,
+                         research: LeadResearch, stories: OnDemandStories, readers: PullOutReaders) -> ResultFeedbackSnapshot {
+        let isSeed = SeedNowContent.contains(entity.id) && RecordShopArtReview.current == nil
+        let catalogID = library.catalog.canonicalID(for: SeedLibraryBridge.workID(entity.id))
         let reader = readers.reader(for: entity.id)
         let known: [CrateItem] = isSeed ? CrateInventory.items(for: entity.id) : research.navigationLeads(entity.id, library: library).compactMap { lead in
             guard let raw = WorkID(rawValue: lead.id) else { return nil }
@@ -839,18 +849,25 @@ struct ShopPageMenu: View, @MainActor Equatable {
     var usageLine: String? = nil
     var feedbackContextID = ""
     var onFeedback: (() -> Void)? = nil
+    var onSettings: (() -> Void)? = nil
+    var onContact: (() -> Void)? = nil
+    var onUpdate: (() -> Void)? = nil
     @Environment(\.openURL) private var openURL
     static func == (a: Self, b: Self) -> Bool {
         a.isMusic == b.isMusic && a.canQueue == b.canQueue && a.appleURL == b.appleURL && a.listenID == b.listenID
             && a.canRefresh == b.canRefresh && a.isLoading == b.isLoading && a.hasSources == b.hasSources && a.canDeepDive == b.canDeepDive
             && a.usageLine == b.usageLine && a.needsConnection == b.needsConnection && a.listenTitle == b.listenTitle && a.canSave == b.canSave
             && a.feedbackContextID == b.feedbackContextID && (a.onFeedback != nil) == (b.onFeedback != nil)
+            && (a.onSettings != nil) == (b.onSettings != nil)
     }
     var body: some View {
         Menu {
             if needsConnection { item("连接 Apple Music", "link", action: onConnect) }
             if let listenID { item(listenTitle, "play.fill") { library.listen(listenID) } }
             else if let appleURL { item("在 Apple Music 打开", "arrow.up.forward.app") { openURL(appleURL) } }
+            if let listenID, library.playbackPlatform != .apple {
+                item("选择版本", "list.bullet") { library.listen(listenID, chooseVersion: true) }
+            }
             if isMusic {
                 if canQueue { item("下一首播放", "text.line.first.and.arrowtriangle.forward", action: onNext) }
                 if canSave { item("稍后听", "clock", action: onSave).accessibilityIdentifier("now-save") }
@@ -861,8 +878,14 @@ struct ShopPageMenu: View, @MainActor Equatable {
             if hasSources { item("来源", "text.quote", action: onSources) }
             if let onFeedback {
                 Divider()
-                item("反馈", "bubble.left", action: onFeedback).accessibilityIdentifier("now-feedback")
+                item("反馈结果", "bubble.left", action: onFeedback).accessibilityIdentifier("now-feedback")
             }
+            if let onSettings {
+                Divider()
+                item("设置", "gearshape", action: onSettings).accessibilityIdentifier("now-settings")
+            }
+            if let onContact { item("联系作者", "envelope", action: onContact).accessibilityIdentifier("now-contact") }
+            if let onUpdate { item("本次更新", "sparkles", action: onUpdate).accessibilityIdentifier("now-update") }
             if let usageLine { Section { Button(usageLine) {}.disabled(true).accessibilityIdentifier("lead-usage") } }
         } label: { Image(uiImage: MenuSymbol.image("ellipsis")) }
             .accessibilityLabel("更多").accessibilityIdentifier("now-more")

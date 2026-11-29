@@ -148,6 +148,7 @@ private struct StoryReadingView: View {
     @State private var source: StorySourcePage?
     @State private var showMentions = false
     @State private var pendingMention: StoryTextLinks.Target?
+    @State private var sharing: ShareContent?
     private var links: StoryTextLinks { StoryInteractionPolicy.links(story, subjectID: subjectEntityID, library: library) }
     private var subject: Work? {
         guard subjectEntityID != nil || allowsRootSubject else { return nil }
@@ -172,9 +173,9 @@ private struct StoryReadingView: View {
                             Text(detail).font(.system(size: 13)).foregroundStyle(ArtworkPalette.tx2).lineLimit(2)
                         }.accessibilityIdentifier("story-full-subject")
                     }
-                    StoryLinkedText(text: story.body, links: links, onName: onName)
-                        .font(.system(size: layout.bodySize, weight: .regular)).lineSpacing(layout.lineSpacing)
-                        .foregroundStyle(ArtworkPalette.tx)
+                    PullOutLinkedText(text: story.body, links: links, size: layout.bodySize, onName: onName, onShare: { excerpt in
+                        sharing = ShareCapture.story(story, subjectID: subjectEntityID, excerpt: excerpt, library: library)
+                    })
                         .fixedSize(horizontal: false, vertical: true).accessibilityIdentifier("story-full-body")
                     Spacer(minLength: 0)
                     Divider()
@@ -209,6 +210,7 @@ private struct StoryReadingView: View {
         }
         .preferredColorScheme(.dark)
         .presentationDetents([.large]).presentationDragIndicator(.visible)
+        .sheet(item: $sharing) { SharePreview(content: $0) }
         .sheet(item: $source) { StorySourceBrowser(url: $0.url).ignoresSafeArea() }
         .sheet(isPresented: $showMentions, onDismiss: {
             if let target = pendingMention { pendingMention = nil; onName(target) }

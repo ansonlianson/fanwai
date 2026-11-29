@@ -1,7 +1,7 @@
 import SwiftUI
 
 struct RootView: View {
-    var body: some View { NowRootView() }
+    var body: some View { ShopViewport { NowRootView() } }
 }
 
 /// A two-destination navigation surface. Its geometry is independent of the
@@ -182,7 +182,7 @@ struct SongActions: View {
                         .frame(maxWidth: .infinity)
                 }.buttonStyle(.glass).controlSize(.large)
                 HStack {
-                    Button { library.toggleSaved(id) } label: {
+                    Button { library.withStarFeedback(.capture(SeedLibraryBridge.entity(for: id, in: library), library: library, surface: "playback-options")) { library.toggleSaved(id) } } label: {
                         Label(library.saved.contains(id) ? "已收藏" : "收藏作品", systemImage: library.saved.contains(id) ? "star.fill" : "star")
                     }
                     Spacer(minLength: 16)

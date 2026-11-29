@@ -1,0 +1,327 @@
+{
+  "version": 1,
+  "rootID": "apple:song:998449530",
+  "catalog": {
+    "version": 1,
+    "works": [
+      {
+        "url": "https://music.apple.com/jp/album/%E6%B5%B7%E8%A1%97diary/998449527?i=998449530&uo=4",
+        "title": "海街diary",
+        "linkedCreatorIDs": [
+          "apple:artist:272956503"
+        ],
+        "detail": "海街diary オリジナルサウンドトラック",
+        "catalogID": "998449530",
+        "kind": "歌曲",
+        "id": "apple:song:998449530",
+        "art": "welcome-umimachi-record",
+        "catalogTrack": {
+          "track": 2,
+          "albumID": "998449527",
+          "trackCount": 22,
+          "milliseconds": 124354,
+          "disc": 1,
+          "artistID": "272956503"
+        },
+        "releaseDate": "2015-06-10T12:00:00Z",
+        "catalogSource": {
+          "url": "https://music.apple.com/jp/album/%E6%B5%B7%E8%A1%97diary/998449527?i=998449530&uo=4",
+          "detail": "trackId · jp",
+          "title": "iTunes"
+        },
+        "linkedAlbumID": "apple:album:998449527",
+        "creator": "菅野よう子",
+        "catalogFetchedAt": 816848750.203112,
+        "regionOrigin": "appStore",
+        "resolvedRegion": "jp",
+        "storeCountry": "jp"
+      },
+      {
+        "title": "海街diary オリジナルサウンドトラック",
+        "catalogTrackCount": 22,
+        "detail": "",
+        "linkedCreatorIDs": [],
+        "art": "welcome-umimachi-record",
+        "catalogSource": {
+          "url": "https://music.apple.com/jp/album/%E3%82%A8%E3%83%B3%E3%83%89%E3%83%AD%E3%83%BC%E3%83%AB/998449527?i=998449734&uo=4",
+          "title": "iTunes",
+          "detail": "collectionId · jp"
+        },
+        "url": "https://music.apple.com/jp/album/%E3%82%A8%E3%83%B3%E3%83%89%E3%83%AD%E3%83%BC%E3%83%AB/998449527?uo=4",
+        "kind": "专辑",
+        "catalogFetchedAt": 816848789.495894,
+        "id": "apple:album:998449527",
+        "creator": "",
+        "catalogID": "998449527",
+        "storeCountry": "jp"
+      },
+      {
+        "title": "Yoko Kanno",
+        "url": "https://music.apple.com/jp/artist/%E8%8F%85%E9%87%8E%E3%82%88%E3%81%86%E5%AD%90/272956503?uo=4",
+        "creator": "音乐人",
+        "art": "",
+        "catalogFetchedAt": 816848750.202982,
+        "catalogID": "272956503",
+        "linkedCreatorIDs": [],
+        "catalogSource": {
+          "url": "https://music.apple.com/jp/artist/%E8%8F%85%E9%87%8E%E3%82%88%E3%81%86%E5%AD%90/272956503?uo=4",
+          "title": "iTunes",
+          "detail": "artistId · jp"
+        },
+        "detail": "",
+        "id": "apple:artist:272956503",
+        "storeCountry": "jp",
+        "kind": "创作者"
+      },
+      {
+        "art": "welcome-umimachi-film",
+        "title": "海街diary",
+        "id": "lead:film:c4167de8e6691df589012f8322a0c045",
+        "kind": "电影",
+        "discovery": {
+          "movement": "",
+          "canonicalTitle": "海街diary",
+          "composer": "",
+          "catalogue": "",
+          "layer": "film",
+          "arranger": "",
+          "pages": [],
+          "edition": "",
+          "aliases": [
+            "海街diary"
+          ],
+          "performers": "",
+          "identitySource": "https://cdfront.tower.jp/article/campaign/2015/06/08/03"
+        },
+        "linkedCreatorIDs": [],
+        "detail": "",
+        "creator": "是枝裕和"
+      },
+      {
+        "discovery": {
+          "catalogue": "",
+          "pages": [],
+          "performers": "",
+          "layer": "manga",
+          "movement": "",
+          "aliases": [
+            "海街diary"
+          ],
+          "arranger": "",
+          "composer": "",
+          "canonicalTitle": "海街diary",
+          "edition": "",
+          "identitySource": "https://yokokanno.ch/discography/597/"
+        },
+        "title": "海街diary",
+        "creator": "吉田秋生",
+        "linkedCreatorIDs": [],
+        "detail": "",
+        "kind": "漫画",
+        "id": "lead:manga:c50bd23f388dee8518149606ce236573",
+        "art": "welcome-umimachi-manga"
+      }
+    ],
+    "relations": [
+      {
+        "source": {
+          "detail": "trackId · jp",
+          "url": "https://music.apple.com/jp/album/%E6%B5%B7%E8%A1%97diary/998449527?i=998449530&uo=4",
+          "title": "iTunes"
+        },
+        "predicate": "performedBy",
+        "label": "艺人",
+        "to": "apple:artist:272956503",
+        "inverseLabel": "作品",
+        "from": "apple:song:998449530"
+      },
+      {
+        "source": {
+          "detail": "trackId · jp",
+          "url": "https://music.apple.com/jp/album/%E6%B5%B7%E8%A1%97diary/998449527?i=998449530&uo=4",
+          "title": "iTunes"
+        },
+        "predicate": "inAlbum",
+        "label": "收录于",
+        "to": "apple:album:998449527",
+        "inverseLabel": "收录歌曲",
+        "from": "apple:song:998449530"
+      },
+      {
+        "from": "apple:song:998449530",
+        "predicate": "usedIn",
+        "inverseLabel": "采用音乐",
+        "source": {
+          "detail": "本曲为电影《海街diary》的原声配乐\n6月13日公開映画『海街diary』音楽担当、菅野よう子インタビュー",
+          "title": "线索",
+          "url": "https://cdfront.tower.jp/article/campaign/2015/06/08/03",
+          "evidenceQuote": "6月13日公開映画『海街diary』音楽担当、菅野よう子インタビュー",
+          "researchEvidenceKey": "889e1513c918c9d83e4f6d34faccf7df"
+        },
+        "researchRoot": "apple:song:998449530",
+        "to": "lead:film:c4167de8e6691df589012f8322a0c045",
+        "label": "用于"
+      },
+      {
+        "from": "apple:song:998449530",
+        "predicate": "techniqueReference",
+        "inverseLabel": "启发作品",
+        "source": {
+          "detail": "电影原声所依据的原作漫画\n原作:吉田秋生「海街diary」",
+          "title": "线索",
+          "url": "https://yokokanno.ch/discography/597/",
+          "evidenceQuote": "原作:吉田秋生「海街diary」",
+          "researchEvidenceKey": "889e1513c918c9d83e4f6d34faccf7df"
+        },
+        "researchRoot": "apple:song:998449530",
+        "to": "lead:manga:c50bd23f388dee8518149606ce236573",
+        "label": "灵感来自"
+      }
+    ],
+    "stories": []
+  },
+  "reports": {
+    "apple:song:998449530": {
+      "fetchedAt": 816848761.560457,
+      "processorVersion": "curated-umimachi-v1",
+      "version": 3,
+      "relations": [
+        {
+          "source": {
+            "researchEvidenceKey": "889e1513c918c9d83e4f6d34faccf7df",
+            "evidenceQuote": "6月13日公開映画『海街diary』音楽担当、菅野よう子インタビュー",
+            "url": "https://cdfront.tower.jp/article/campaign/2015/06/08/03",
+            "title": "线索",
+            "detail": "本曲为电影《海街diary》的原声配乐\n6月13日公開映画『海街diary』音楽担当、菅野よう子インタビュー"
+          },
+          "label": "用于",
+          "from": "apple:song:998449530",
+          "predicate": "usedIn",
+          "researchRoot": "apple:song:998449530",
+          "to": "lead:film:c4167de8e6691df589012f8322a0c045",
+          "inverseLabel": "采用音乐"
+        },
+        {
+          "source": {
+            "evidenceQuote": "原作:吉田秋生「海街diary」",
+            "title": "线索",
+            "researchEvidenceKey": "889e1513c918c9d83e4f6d34faccf7df",
+            "url": "https://yokokanno.ch/discography/597/",
+            "detail": "电影原声所依据的原作漫画\n原作:吉田秋生「海街diary」"
+          },
+          "label": "灵感来自",
+          "from": "apple:song:998449530",
+          "predicate": "techniqueReference",
+          "researchRoot": "apple:song:998449530",
+          "to": "lead:manga:c50bd23f388dee8518149606ce236573",
+          "inverseLabel": "启发作品"
+        }
+      ],
+      "story": {
+        "subjectRef": "current",
+        "subject": "album",
+        "text": "菅野よう子与是枝裕和此前完全没有见过面，她接到《海街diary》配乐邀约时，在第一次碰头会上直接问导演为什么来找自己。是枝裕和告诉她，推荐她的是主演之一的长泽雅美。她加入时，除了最后一场戏，素材基本已经拍完；是枝裕和把用《ごちそうさん》《ペタルダンス》等她旧作临时配乐剪出的约两小时半版本放给她看。最初的请求来自四姐妹的故事，导演提出用弦乐四重奏，菅野よう子便为每个人物分配一件代表乐器，从人的角度入手。但方向随后改变：是枝裕和想按季节铺音乐，从夏到秋，菅野よう子的做法也从写人物转向对准光、湿气这些非人的东西，让音乐与对白、浪声共存。结尾的处理最能说明问题：四人沿着海滩一直走，镜头很长；她问导演根据什么决定切进片尾字幕，导演答光会在中途变化，就在那里转黑。她便决定让音乐也跟随光的变化，最终没有走“先立主旋律、再作变奏”的路子。在光和影的比例上，她一边和是枝裕和确认一边细调，最后定在光52%、影48%，并解释影的部分来自她看剪辑时发现短时间里竟有三次葬礼。",
+        "source": "タワーレコード オンライン",
+        "focusEntityID": "apple:song:998449530",
+        "url": "https://cdfront.tower.jp/article/campaign/2015/06/08/03",
+        "mentions": [
+          "ごちそうさん",
+          "ペタルダンス",
+          "是枝裕和",
+          "海街diary",
+          "海街diary オリジナルサウンドトラック",
+          "菅野よう子",
+          "长泽雅美"
+        ]
+      },
+      "seconds": 0,
+      "leads": [
+        {
+          "name": "海街diary",
+          "art": "welcome-umimachi-film",
+          "nodeRef": "h0_film1",
+          "id": "lead:film:c4167de8e6691df589012f8322a0c045",
+          "original": "海街diary",
+          "kind": "film",
+          "why": "",
+          "url": "",
+          "identity": {
+            "layer": "film",
+            "canonicalTitle": "海街diary",
+            "aliases": [
+              "海街diary"
+            ],
+            "composer": "",
+            "movement": "",
+            "edition": "",
+            "identitySource": "https://cdfront.tower.jp/article/campaign/2015/06/08/03",
+            "performers": "",
+            "catalogue": "",
+            "arranger": ""
+          },
+          "label": "影视",
+          "creator": "是枝裕和"
+        },
+        {
+          "name": "海街diary",
+          "art": "welcome-umimachi-manga",
+          "nodeRef": "h0_manga1",
+          "id": "lead:manga:c50bd23f388dee8518149606ce236573",
+          "original": "海街diary",
+          "kind": "manga",
+          "why": "",
+          "url": "",
+          "identity": {
+            "composer": "",
+            "performers": "",
+            "edition": "",
+            "layer": "manga",
+            "arranger": "",
+            "catalogue": "",
+            "identitySource": "https://yokokanno.ch/discography/597/",
+            "movement": "",
+            "canonicalTitle": "海街diary",
+            "aliases": [
+              "海街diary"
+            ]
+          },
+          "label": "书",
+          "creator": "吉田秋生"
+        }
+      ]
+    },
+    "lead:film:c4167de8e6691df589012f8322a0c045": {
+      "fetchedAt": 816848791.748485,
+      "story": {
+        "subject": "work",
+        "mentions": [
+          "エンドロール",
+          "是枝裕和",
+          "海街diary",
+          "海街diary オリジナルサウンドトラック",
+          "海街日记",
+          "海街日记 Original Soundtrack",
+          "菅野よう子",
+          "菅野洋子"
+        ],
+        "source": "CD Journal",
+        "additionalSources": [
+          {
+            "title": "NeoL Magazine JP",
+            "url": "https://www.neol.jp/movie-2/27608/2/",
+            "detail": ""
+          }
+        ],
+        "subjectRef": "current",
+        "url": "https://www.cdjournal.com/cdjpush/koreeda-hirokazu/2000000764",
+        "text": "是枝裕和与菅野よう子第一次合作，最初他提出用弦乐四重奏的方向来做配乐。菅野最初收到的是一版还偏爵士风的试听小样，海边小镇的气质与它很合。等影片粗剪版送到菅野手上，她回信说这部作品是“楷书”，比起爵士，换一种音乐可能更合适。是枝把附上的音乐贴到画面上，风景立刻有了光彩和气味。",
+        "focusEntityID": "lead:film:c4167de8e6691df589012f8322a0c045"
+      },
+      "seconds": 0,
+      "processorVersion": "curated-umimachi-v1",
+      "relations": [],
+      "version": 3,
+      "leads": []
+    }
+  }
+}

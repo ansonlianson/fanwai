@@ -144,12 +144,14 @@ struct DomesticHooks: ViewModifier {
                 if !library.onboardingDone && (!previewing || forced) { askPlatform = true }
             }
             .onChange(of: library.playbackPlatform) { _, _ in checkClipboard() }
-            // 体验码: what the relay says is left, and its switch; asked on launch and on coming forward.
-            .task { await TrialAccess.shared.loadConfiguration(); await TrialAccess.shared.refresh() }
-            .onChange(of: scenePhase) { _, phase in if phase == .active { Task { await TrialAccess.shared.refresh() } } }
-            // The last few free lookups are counted down, once each.
-            .onChange(of: TrialAccess.shared.remaining) { old, left in
-                if TrialAccess.shared.hasPass, left < old, left <= 3 { toast = left == 0 ? "体验码的次数用完了" : "体验码还剩 \(left) 首" }
+            .task(id: library.onboardingDone) {
+                await TrialAccess.shared.loadConfiguration()
+                if library.onboardingDone, !StoryModelSettings.shared.hasKey { await TrialAccess.shared.refresh() }
+            }
+            .onChange(of: scenePhase) { _, phase in
+                if phase == .active, library.onboardingDone, !StoryModelSettings.shared.hasKey {
+                    Task { await TrialAccess.shared.refresh() }
+                }
             }
             .onChange(of: library.listening.lastReceipt?.id) { _, _ in
                 guard let receipt = library.listening.lastReceipt, receipt.platform != .apple else { return }
@@ -158,7 +160,6 @@ struct DomesticHooks: ViewModifier {
             .fullScreenCover(isPresented: $askPlatform) {
                 OnboardingFlow { outcome in
                     library.onboardingDone = true; platformAsked = true; askPlatform = false
-                    if outcome == .trial { toast = "可以免费查 \(TrialAccess.shared.remaining) 首了" }
                     checkClipboard()
                 }
                 .environment(library).environment(StoryModelSettings.shared)

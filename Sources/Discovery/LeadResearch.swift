@@ -622,6 +622,12 @@ enum LeadArtwork {
 final class LeadResearch {
     static let shared: LeadResearch = {
         #if DEBUG && targetEnvironment(simulator)
+        if ProcessInfo.processInfo.arguments.contains("--ui-isolate-data"), ProcessInfo.processInfo.arguments.contains("--ui-u36-integration") {
+            return LeadResearch(researchOperation: U36LookupResearchFixture.answer,
+                evidenceCache: .init(directory: nil), diagnostics: .init(directory: nil),
+                processedDirectory: PianwaiRuntime.applicationDirectory("Leads"),
+                metadataRefinement: U36LookupResearchFixture.metadata, jobs: DiscoveryJobs())
+        }
         if ProcessInfo.processInfo.arguments.contains("--ui-isolate-data"), ProcessInfo.processInfo.arguments.contains("--ui-u25-loading") {
             return LeadResearch(researchOperation: { subject in
                 if subject.title != "切歌前" { try await Task.sleep(for: .seconds(subject.title == "旧歌在查" ? 7 : 18)) }
@@ -684,6 +690,13 @@ final class LeadResearch {
         // unwound. Keep anything already found available on the page.
         let report = reports[id]
         return report?.story != nil || report?.leads.isEmpty == false ? .ready : .empty
+    }
+    /// A partial projection retained after cancellation or a disk failure is
+    /// readable, but cannot be advertised as a completed saved lookup.
+    func hasAcceptedReport(_ id: String) -> Bool {
+        guard let report = reports[id], report.contextOnly != true else { return false }
+        if let job = jobs.values[id] { return job.phase == .done }
+        return [.ready, .empty].contains(state(id))
     }
     /// Only the bounded safe entry for this subject is exposed to explicit feedback.
     func feedbackDiagnostic(_ id: String, library: Library) -> DiscoveryDiagnostics.Entry? {
@@ -1079,6 +1092,14 @@ final class LeadResearch {
     }
     /// `cardsOnly`: look up related works without the story (a sleeve followed on the map).
     func load(_ subject: LeadSubject, library: Library, force: Bool = false, context: BrowseContext? = nil, cardsOnly: Bool = false) async {
+        // A curated first visit does not start jobs, background work, or requests.
+        // The user's own saved lookup always precedes the bundled example.
+        if !force, tasks[subject.id] == nil, let welcome = BundledWelcomeCase.report(for: subject.id) {
+            reports[subject.id] = reports[subject.id] ?? read(subject)
+                ?? readLegacy(subject, catalog: library.catalog) ?? welcome
+            states[subject.id] = .ready
+            return
+        }
         defer {
             originals.schedule(subject, library: library, sourceURL: reports[subject.id]?.story?.url) { [weak self] snapshot in
                 guard let self else { return }
@@ -1238,6 +1259,8 @@ final class LeadResearch {
             retryCovers(subject.id, library: library)
             return
         }
+        if researchOperation == nil { await modelSettings.prepareAccess() }
+        guard !Task.isCancelled else { return }
         states[subject.id] = .loading
         let previousFailure = jobs.values[subject.id]?.failure
         // 查幕后 on a page whose related works were looked up from the map: only the story is still owed.
@@ -1262,9 +1285,30 @@ final class LeadResearch {
             databaseResults[subject.id] = database
             installDatabase(database, subject: subject, library: library, started: started)
             if modelSettings.configuration() == nil {
-                states[subject.id] = navigationLeads(subject.id, library: library).isEmpty ? .empty : .ready
-                jobs.finish(subject.id, story: .notFound)
-                DiscoveryBackground.shared.finish(subject.id, title: subject.title, summary: "", success: true)
+                do {
+                    try Task.checkCancellation()
+                    progress(.saving, id: subject.id)
+                    guard let report = reports[subject.id], write(report, subject: subject) else {
+                        throw PersistenceRecoveryError.saveFailed
+                    }
+                    library.persist()
+                    await library.catalog.flushPendingWrites()
+                    await library.flushPendingWrites()
+                    try Task.checkCancellation()
+                    guard library.persistenceError == nil, library.catalog.storageError == nil else { throw PersistenceRecoveryError.saveFailed }
+                    states[subject.id] = navigationLeads(subject.id, library: library).isEmpty ? .empty : .ready
+                    jobs.finish(subject.id, story: .notFound)
+                    DiscoveryBackground.shared.finish(subject.id, title: subject.title, summary: "打开番外查看", success: true)
+                } catch {
+                    if Task.isCancelled {
+                        if jobs.values[subject.id]?.phase != .stopped { jobs.interrupt(subject.id) }
+                    } else {
+                        states[subject.id] = .failed
+                        jobs.fail(subject.id)
+                    }
+                    DiscoveryBackground.shared.finish(subject.id, title: subject.title,
+                        summary: "回到番外可以重查", success: false, interrupted: Task.isCancelled)
+                }
                 return
             }
         }
@@ -1453,12 +1497,15 @@ final class LeadResearch {
                   let target = WorkID(rawValue: resolved.id), oldID != target else { continue }
             _ = library.catalog.migrateProvisionalRecording(oldID, to: target, expected: node.identity)
         }
-        if let installed = reports[subject.id], states[subject.id] != .failed {
-            write(installed, subject: subject)
-            // A user may bookmark a name while artwork/identity is loading.
-            // Persist its new canonical target before process-local aliases vanish.
-            library.persist()
-        }
+        guard let installed = reports[subject.id], states[subject.id] != .failed,
+              write(installed, subject: subject) else { throw PersistenceRecoveryError.saveFailed }
+        // The island can say saved only after the same report and catalog have
+        // reached disk. Do not wait for the normal foreground write batching.
+        library.persist()
+        await library.catalog.flushPendingWrites()
+        await library.flushPendingWrites()
+        try Task.checkCancellation()
+        guard library.persistenceError == nil, library.catalog.storageError == nil else { throw PersistenceRecoveryError.saveFailed }
         recordResearchPhase("ready", subject: subject, report: report)
         jobs.finish(subject.id, story: report.story != nil ? .present : raw.story == nil ? .notFound : .rejected)
         let done = DiscoveryBackground.done(subject.title, leads: report.leads.count, story: report.story != nil)
@@ -1937,9 +1984,15 @@ final class LeadResearch {
         }
         return result
     }
-    private func write(_ report: LeadReport, subject: LeadSubject) {
-        guard let url = file(subject), let data = try? JSONEncoder().encode(report) else { return }
-        try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try? data.write(to: url, options: .atomic)
+    @discardableResult
+    private func write(_ report: LeadReport, subject: LeadSubject) -> Bool {
+        // Tests without a disk directory intentionally keep only process memory.
+        guard let url = file(subject) else { return processedDirectory == nil }
+        do {
+            let data = try JSONEncoder().encode(report)
+            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try data.write(to: url, options: .atomic)
+            return true
+        } catch { return false }
     }
 }

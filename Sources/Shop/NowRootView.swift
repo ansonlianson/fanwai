@@ -25,6 +25,7 @@ struct NowRootView: View {
     @State private var stories = OnDemandStories()
     @State private var research = LeadResearch.shared
     @State private var readers = PullOutReaders()
+    @State private var utility = ShopUtilityPresentation()
     @State private var storySettings = StoryModelSettings.shared
     private struct StoryLookup: Identifiable {
         let name: String
@@ -204,6 +205,7 @@ struct NowRootView: View {
         .environment(storySettings)
         .environment(research)
         .environment(readers)
+        .environment(\.shopUtilityPresentation, utility)
         .task(id: storyRequest + "|" + String(settledStoryRequest == storyRequest)) {
             stories.setCurrentRoot(visibleStoryID ?? "")
             guard let id = visibleStoryID, let entity = resolvedEntity(id) else { return }
@@ -300,6 +302,7 @@ struct NowRootView: View {
                     .transition(.opacity).allowsHitTesting(false).accessibilityIdentifier("now-feedback")
             }
         }
+        .modifier(ShopUtilityPresenter(utility: utility, eligible: canOfferUpdate))
         .sheet(item: $library.sourceSheet) { id in NavigationStack { SourcesView(id: id) } }
         .task { DesignFonts.shared.prepare(); ShopPlates.shared.prewarm() }
         .task { await AccountStorefront.sync(library) }
@@ -330,10 +333,19 @@ struct NowRootView: View {
             if value == .collection { library.tab = .collection }
             else if value == .now { library.tab = .now }
         }
+        .onChange(of: LookupCoordinator.shared.openRequest, initial: true) { _, request in
+            guard let request, let entity = resolvedEntity(request.subjectID) else { return }
+            readers.closeThen {
+                selection = .now
+                path.removeAll()
+                session.openLookup(entity)
+                LookupCoordinator.shared.didPresent(request)
+            }
+        }
         .onChange(of: playbackEntity, initial: true) { _, _ in
             ArtworkTint.shared.prewarm(playbackEntity?.artworkAsset)
             if !NowSession.usesPreviewPlayback {
-                session.receiveLiveTrack(playbackEntity, preserveReading: !path.isEmpty)
+                session.receiveLiveTrack(playbackEntity, preserveReading: !path.isEmpty || LookupCoordinator.shared.openRequest != nil)
             }
         }
         .onChange(of: library.next) { _, next in
@@ -476,7 +488,7 @@ struct NowRootView: View {
     private func page(_ entity: SeedGraph.Entity, root: String, current: Bool) -> some View {
         let action = actions(for: entity, root: root, current: current)
         return ShopNowPage(entity: entity, transitionNamespace: objectTransition, navigationRoot: root,
-                    isCurrent: current, isPlaying: current && isPlaying, idle: current && session.state == .idle,
+                    isCurrent: current, isPlaying: current && isPlaying, idle: current && session.state == .idle && !session.isWelcomeCase,
                     onStoryName: action.onStoryName, onReadingName: action.onReadingName,
                     onGraph: action.onGraph, onOpen: action.onOpen, onPlayback: action.onPlayback,
                     onNext: action.onNext, onSave: action.onSave, onWorks: action.onWorks,
@@ -484,16 +496,18 @@ struct NowRootView: View {
             .equatable()
             .background(PageTransitionCompletion(token: pageRequest(entity.id), onSettled: pageSettled))
     }
-    /// A QQ 音乐 / 网易云 user with no song yet sees the empty ledge (DomesticCounterView); so does an
-    /// Apple Music user who has never played anything (ONBOARDING, 2026-11-18).
+    private var canOfferUpdate: Bool {
+        (library.onboardingDone || NowSession.usesPreviewPlayback) && !askPlatform
+            && scenePhase == .active && selection == .now && path.isEmpty
+            && storyLookup == nil && library.sourceSheet == nil && !clipboardOffer
+            && readers.active?.isReading != true && !crateLifted && collectionArrival == nil
+            && research.state(session.entityID) != .loading
+    }
+
+    /// Every platform starts with a record. A live or restored song takes priority
+    /// over the bundled case, which never occupies the playback accessory.
     @ViewBuilder private var nowPage: some View {
-        let appleWaiting = library.playbackPlatform == .apple && playbackEntity == nil && path.isEmpty
-            && SeedNowContent.contains(session.entityID) && RecordShopArtReview.current == nil
-        if (library.playbackPlatform != .apple && !session.holdsRecord || appleWaiting) && !NowSession.usesPreviewPlayback {
-            DomesticCounterView(platform: library.playbackPlatform, onPaste: bringFromShare, onSearch: openSearchField)
-        } else {
-            nowRecordPage
-        }
+        nowRecordPage
     }
     private var nowRecordPage: some View {
         page(session.entity, root: session.entityID, current: true)

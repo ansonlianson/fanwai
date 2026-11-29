@@ -16,7 +16,7 @@ struct OnboardingFlow: View {
         NavigationStack(path: $path) {
             Group {
                 switch start {
-                case .platform: OnboardingPlatformPage { path.append(.model) }
+                case .platform: OnboardingPlatformPage { onFinish(.later) }
                 case .model: modelPage
                 case .code: OnboardingTrialCode { onFinish(.trial) }
                 case .deepseek: OnboardingDeepSeekGuide { path.append(.check) }
@@ -172,6 +172,9 @@ struct OnboardingPlatformPage: View {
                     choice(.qq, "复制分享链接，或者搜歌名")
                     choice(.netease, "复制分享链接，或者搜歌名")
                 }.padding(.top, 20)
+                Link("数据与隐私", destination: URL(string: "https://fanwai.xyz/privacy")!)
+                    .font(.system(size: 13)).foregroundStyle(ShopStyle.secondary).padding(.top, 18)
+                    .accessibilityIdentifier("onboarding-privacy")
                 if let refused {
                     HStack(spacing: 4) {
                         Text(refused + " ·").foregroundStyle(ShopStyle.tertiary)

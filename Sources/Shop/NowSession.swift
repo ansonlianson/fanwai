@@ -22,6 +22,7 @@ final class NowSession {
     private(set) var liveEntity: SeedGraph.Entity?
     private(set) var pendingLiveEntity: SeedGraph.Entity?
     private var receivedLivePlayback = false
+    private(set) var isWelcomeCase = false
     var pendingEntity: SeedGraph.Entity? { pendingLiveEntity ?? pendingID.flatMap(SeedNowContent.entity) }
     static var usesPreviewPlayback: Bool {
         #if DEBUG && targetEnvironment(simulator)
@@ -48,6 +49,11 @@ final class NowSession {
             if let data = preferences.data(forKey: "redesign.lastLiveEntity"),
                let cached = try? JSONDecoder().decode(SeedGraph.Entity.self, from: data), cached.id == saved {
                 liveEntity = cached; entityID = cached.id
+            } else if (preferences.string(forKey: "redesign.lastEntity") != nil || arguments.contains("-nowState")),
+                      SeedNowContent.entity(saved) != nil {
+                entityID = saved
+            } else if !arguments.contains("-nowState"), let welcome = BundledWelcomeCase.entity {
+                liveEntity = welcome; entityID = welcome.id; isWelcomeCase = true
             } else { entityID = SeedNowContent.entity(saved) != nil ? saved : "pool" }
             appeared = ["pool", "film", "jane"]
         case .sparse: entityID = "actor"
@@ -78,6 +84,7 @@ final class NowSession {
     func receiveLiveTrack(_ track: SeedGraph.Entity?, preserveReading: Bool = false) {
         guard let track else { if !receivedLivePlayback { state = .idle }; return }
         if !receivedLivePlayback && !preserveReading {
+            isWelcomeCase = false
             receivedLivePlayback = true
             liveEntity = track; entityID = track.id; state = .ready
             visibleRelations = .max; arrivedRelations = .max
@@ -102,6 +109,7 @@ final class NowSession {
         guard let pendingID else { return }
         appeared.insert(entityID)
         entityID = pendingID
+        isWelcomeCase = false
         liveEntity = pendingLiveEntity
         pendingLiveEntity = nil
         self.pendingID = nil
@@ -115,15 +123,23 @@ final class NowSession {
     /// QQ 音乐 / 网易云 users bring a song in (paste or search): it becomes 此刻,
     /// the record on the counter, since those apps never report what is playing.
     func bring(_ track: SeedGraph.Entity) {
+        isWelcomeCase = false
         if track.id != entityID { appeared.insert(entityID) }
         liveEntity = track; entityID = track.id
         pendingID = nil; pendingLiveEntity = nil
         state = .ready; visibleRelations = .max; arrivedRelations = .max; stationLimit = 3
         remember(track.id); rebuildStations()
     }
+    /// An explicit task handoff owns the reading position even if the first
+    /// playback observation arrives later or is already a different song.
+    func openLookup(_ track: SeedGraph.Entity) {
+        bring(track)
+        receivedLivePlayback = true
+    }
     /// True once a real song (played or brought in) is on the counter, not the bundled placeholder.
-    var holdsRecord: Bool { liveEntity != nil }
+    var holdsRecord: Bool { liveEntity != nil && !isWelcomeCase }
     func remember(_ id: String) {
+        guard !(isWelcomeCase && id == entityID) else { return }
         guard SeedNowContent.entity(id) != nil || liveEntity?.id == id else { return }
         defaults.set(id, forKey: "redesign.lastEntity")
         if let liveEntity, liveEntity.id == id, let data = try? JSONEncoder().encode(liveEntity) {

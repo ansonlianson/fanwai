@@ -116,6 +116,7 @@ final class CatalogStore {
             }
         }
         incrementalReady = true
+        BundledWelcomeCase.installMissing(in: self)
     }
 
     static var defaultCacheURL: URL? {

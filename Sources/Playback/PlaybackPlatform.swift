@@ -104,6 +104,14 @@ struct PlatformRecording: Codable, Equatable, Identifiable, Sendable {
         if seconds > 0, candidate.seconds > 0 { guard abs(seconds - candidate.seconds) <= 3 else { return 0 }; score += 1 }
         return score
     }
+    /// Automatic handoff needs a single distinct candidate with all four
+    /// checks: title, complete artist set, release, and known duration.
+    static func uniqueStrongMatch(_ source: Work, candidates: [Self]) -> Self? {
+        let plausible = candidates.filter { ranking(source, candidate: $0) > 0 }
+        guard Set(plausible.map(\.id)).count == 1,
+              let candidate = plausible.first, ranking(source, candidate: candidate) == 4 else { return nil }
+        return candidate
+    }
 }
 
 struct ListeningDestination: Codable, Equatable, Sendable {

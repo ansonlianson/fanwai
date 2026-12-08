@@ -146,10 +146,7 @@ import XCTest
         XCTAssertFalse(ConfiguredResearchTransport.widerStoryEnabled)
         let flash = ModelPrice.published(model: "deepseek-flash")
         XCTAssertEqual(ConfiguredResearchTransport.widerStoryCost(flash) ?? 0, 0.0286, accuracy: 0.001)
-        XCTAssertEqual(NextWorkPrefetch.cardCost(flash) ?? 0, 0.0626, accuracy: 0.001)
-        XCTAssertEqual(SettingsView.extra(0.0286, per: "首"), "按现在的模型每首约多花 ¥0.03。")
-        XCTAssertEqual(SettingsView.extra(nil, per: "张"), "花费按「模型」里填的单价估算。")
-        XCTAssertEqual(SettingsView.extra(ConfiguredResearchTransport.widerStoryCost(.init(input: 15, output: 60)), per: "首"), "按现在的模型每首约多花 ¥0.18。")
+        // 0.5.46: no per-song prices in Settings and no model-backed card prefetch.
     }
 
     /// 17:30 (anson): nothing found is said plainly, with how many pages were read; after a 深挖 the

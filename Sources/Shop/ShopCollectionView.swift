@@ -142,12 +142,12 @@ struct ShopCollectionView: View {
         let e = SeedLibraryBridge.entity(for: id, in: library)
         // The map dug from this song, as it was last left (anson 11-20: it follows later digging).
         var actions = [ShopNoteAction(title: "打开", symbol: "arrow.up.right") { onOpen(id) }]
-        if let map { actions.append(ShopNoteAction(title: "关系图", symbol: "point.3.connected.trianglepath.dotted") { onTrail(map) }) }
+        if let map { actions.append(ShopNoteAction(title: RelationBookletView.name, symbol: ShopNoteAction.trailMark) { onTrail(map) }) }
         if library.catalog.work(id).isSong {
             if library.playbackPlatform == .apple {
                 if library.next != id { actions.append(ShopNoteAction(title: "下一首播放", symbol: "text.line.first.and.arrowtriangle.forward") { onNext(id) }) }
             } else {
-                actions.append(ShopNoteAction(title: library.playbackPlatform.listenTitle, symbol: "play.fill") { library.listen(id) })
+                actions.append(ShopNoteAction(title: PlaybackPlatform.playTitle, symbol: "play.fill") { library.listen(id) })
             }
         }
         actions.append(ShopNoteAction(title: "移出", symbol: "star.slash", role: .destructive) { library.withStarFeedback(.capture(e, library: library, surface: "collection")) { library.toggleSaved(id) } })
@@ -224,7 +224,7 @@ private struct ShopWall: View {
                                     } else {
                                         GeometryReader { g in
                                             ShopNoteHit(id: item.id, title: item.entity.title, caption: item.caption,
-                                                        note: "", rect: CGRect(origin: .zero, size: g.size), namespace: nil, annotating: $annotating, actions: item.actions)
+                                                        note: "", rect: CGRect(origin: .zero, size: g.size), namespace: nil, annotating: $annotating, actions: { item.actions })
                                         }
                                     }
                                 }

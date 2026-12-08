@@ -111,6 +111,29 @@ struct ResultFeedbackDiagnostic: Codable, Sendable {
         reusedEvidence = entry.reusedEvidence; facts = entry.facts; hasStory = entry.hasStory
     }
 }
+/// What the lookup searched and read, and why things were dropped (P2 SearchTrace, no secrets).
+struct ResultFeedbackTrace: Codable, Sendable {
+    var queries: [String]
+    var fetchedURLs: [String]
+    var selectedSourceURLs: [String]
+    var storyOutcome: String
+    var storyRejection: String
+    var relationRejections: [String: Int]
+    var stage2Anchor: String
+    var estimatedCostCNY: Double
+    init(_ trace: SearchTrace) {
+        queries = trace.queries.prefix(24).map { ResultFeedbackPrivacy.text($0, limit: 300) }
+        fetchedURLs = trace.fetchedURLs.prefix(40).map(ResultFeedbackPrivacy.url).filter { !$0.isEmpty }
+        selectedSourceURLs = trace.selectedSourceURLs.prefix(24).map(ResultFeedbackPrivacy.url).filter { !$0.isEmpty }
+        storyOutcome = ResultFeedbackPrivacy.text(trace.storyOutcome, limit: 60)
+        storyRejection = ResultFeedbackPrivacy.text(trace.storyRejection ?? "", limit: 200)
+        relationRejections = Dictionary(trace.relationRejections.prefix(20).map {
+            (ResultFeedbackPrivacy.text($0.key, limit: 60), $0.value)
+        }, uniquingKeysWith: +)
+        stage2Anchor = ResultFeedbackPrivacy.text(trace.stage2Anchor ?? "", limit: 200)
+        estimatedCostCNY = trace.estimatedCostCNY.isFinite ? trace.estimatedCostCNY : 0
+    }
+}
 struct ResultFeedbackSnapshot: Codable, Sendable {
     let capturedAt: Date
     let subject: ResultFeedbackWork
@@ -120,6 +143,9 @@ struct ResultFeedbackSnapshot: Codable, Sendable {
     let app: ResultFeedbackApp
     let platform: String
     let diagnostic: ResultFeedbackDiagnostic?
+    var trace: ResultFeedbackTrace? = nil
+    /// What the Action Button and the island hand-off last did (SystemEntryLog, 0.5.47).
+    var systemLog: [String]? = nil
     var contentTruncated: Bool
 
     @MainActor static func capture(entity: SeedGraph.Entity, library: Library, story: PullOutStorySnapshot?,
@@ -160,7 +186,8 @@ struct ResultFeedbackSnapshot: Codable, Sendable {
             page: .init(state: state, phase: job?.phase.rawValue ?? "", lastEvent: ResultFeedbackPrivacy.text(job?.lastEvent ?? "", limit: 200),
                 storyResult: job?.storyResult?.rawValue ?? "", startedAt: job?.startedAt,
                 elapsedSeconds: job.map { max(0, now.timeIntervalSince($0.startedAt)) }, failures: job?.failures ?? 0,
-                searches: job?.searches, readURLs: Array((job?.pages ?? []).prefix(40)).map(ResultFeedbackPrivacy.url),
+                searches: job?.searches ?? SearchTraceStore.shared.latest(for: lookup)?.searches,
+                readURLs: Array(((job?.pages ?? []).isEmpty ? research.readPages(lookup, library: library) : (job?.pages ?? [])).prefix(40)).map(ResultFeedbackPrivacy.url),
                 unconfirmedCount: research.unconfirmedLeads(lookup).count, readingPinned: readingPinned),
             app: .init(version: info?["CFBundleShortVersionString"] as? String ?? "unknown",
                 build: info?["CFBundleVersion"] as? String ?? "unknown", systemVersion: UIDevice.current.systemVersion,
@@ -169,6 +196,8 @@ struct ResultFeedbackSnapshot: Codable, Sendable {
                 seconds: matchesReport ? report?.seconds : nil, model: ""),
             platform: library.playbackPlatform.rawValue,
             diagnostic: research.feedbackDiagnostic(lookup, library: library).map(ResultFeedbackDiagnostic.init),
+            trace: SearchTraceStore.shared.latest(for: lookup).map(ResultFeedbackTrace.init),
+            systemLog: SystemEntryLog.recent.isEmpty ? nil : SystemEntryLog.recent,
             contentTruncated: items.count > 80)
     }
 
@@ -185,6 +214,7 @@ struct ResultFeedbackSnapshot: Codable, Sendable {
         while !fits(result), !result.cards.isEmpty { result.cards.removeLast() }
         while !fits(result), !result.page.readURLs.isEmpty { result.page.readURLs.removeLast() }
         while !fits(result), result.story?.sources.isEmpty == false { result.story?.sources.removeLast() }
+        if !fits(result) { result.trace?.fetchedURLs = []; result.trace?.selectedSourceURLs = [] }
         return result
     }
 }
@@ -234,8 +264,30 @@ struct ResultFeedbackSubmission: Codable, Sendable {
 }
 
 enum ResultFeedbackPrivacy {
-    private static let secret = try! NSRegularExpression(pattern: #"\b(?:sk-[a-z0-9_-]{8,}|bearer\s+[a-z0-9._~+/-]{8,}|fw_[a-z0-9_-]{12,})"#, options: .caseInsensitive)
+    // Every relay credential: the open-access / old redeemed token (fwt_), an attested installation's
+    // session (fws_, 0.5.68) and a developer pass (fwd_).
+    private static let installation = try! NSRegularExpression(pattern: "fw[tsd]_[a-f0-9]{48,}", options: .caseInsensitive)
+    private static let secret = try! NSRegularExpression(pattern: installation.pattern + #"|\b(?:sk-[a-z0-9_-]{8,}|bearer\s+[a-z0-9._~+/-]{8,}|fw_[a-z0-9_-]{12,})"#, options: .caseInsensitive)
     private static let email = try! NSRegularExpression(pattern: #"[a-z0-9._%+\-]+@[a-z0-9.\-]+\.[a-z]{2,}"#, options: .caseInsensitive)
+
+    // Older releases could persist a bare token anywhere in a queued feedback snapshot.
+    // The JSON encoder stores its ASCII characters literally. Decode before replacing the file.
+    static func loadQueue<T: Decodable>(_ type: T.Type, from file: URL) throws -> T {
+        let original = try Data(contentsOf: file)
+        let decoder = ResultFeedbackOutbox.decoder()
+        guard let json = String(data: original, encoding: .utf8) else {
+            return try decoder.decode(type, from: original)
+        }
+        let range = NSRange(json.startIndex..., in: json)
+        guard installation.firstMatch(in: json, range: range) != nil else {
+            return try decoder.decode(type, from: original)
+        }
+        let cleaned = Data(installation.stringByReplacingMatches(in: json, range: range, withTemplate: "[已隐去]").utf8)
+        let state = try decoder.decode(type, from: cleaned)
+        try cleaned.write(to: file, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+        return state
+    }
+
     static func text(_ raw: String, limit: Int) -> String {
         var text = secret.stringByReplacingMatches(in: raw, range: NSRange(raw.startIndex..., in: raw), withTemplate: "[已隐去]")
         text = email.stringByReplacingMatches(in: text, range: NSRange(text.startIndex..., in: text), withTemplate: "[邮箱已隐去]")
@@ -243,7 +295,7 @@ enum ResultFeedbackPrivacy {
     }
     static func url(_ raw: String) -> String {
         guard var parts = URLComponents(string: raw), ["https", "http"].contains(parts.scheme?.lowercased() ?? ""),
-              parts.host?.isEmpty == false else { return "" }
+              let host = parts.host, !host.isEmpty, text(host, limit: 2048) == host else { return "" }
         parts.user = nil; parts.password = nil; parts.fragment = nil
         let allowed: Set<String> = ["id", "v", "title", "curid", "oldid", "country", "lang", "t"]
         let safe = (parts.queryItems ?? []).filter { allowed.contains($0.name) && ($0.value?.count ?? 0) < 300 && text($0.value ?? "", limit: 300) == ($0.value ?? "") }

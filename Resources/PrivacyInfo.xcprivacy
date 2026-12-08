@@ -9,8 +9,9 @@
 	<false/>
 	<key>NSPrivacyTrackingDomains</key>
 	<array/>
-	<!-- Trial lookups, voluntary result feedback, and opt-in star actions use the existing
-         relay. An installation identifier is hashed on receipt; no advertising tracking.
+	<!-- Trial lookups, voluntary result feedback, opt-in star actions and (0.5.45) anonymous
+         usage counts, off in Settings, use the existing relay. Installation identifiers are
+         hashed on receipt; usage counts carry no song or typed text; no advertising tracking.
          Collection scopes and 90-day retention are described at fanwai.xyz/privacy. -->
 	<key>NSPrivacyCollectedDataTypes</key>
 	<array>

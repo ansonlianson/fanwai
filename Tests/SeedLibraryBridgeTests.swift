@@ -30,7 +30,7 @@ import XCTest
         library.flushPendingWritesBeforeTermination()
         let restored = Library(defaults: defaults, arguments: [], catalog: catalog)
         XCTAssertTrue(SeedLibraryBridge.saved(jane, in: restored))
-        XCTAssertTrue(SeedLibraryBridge.saved(film, in: restored))
+        XCTAssertFalse(SeedLibraryBridge.saved(film, in: restored), "唱片墙 (0.5.53): only music is kept")
         XCTAssertTrue(SeedLibraryBridge.saved(distance, in: restored))
         XCTAssertEqual(restored.saved.filter { $0 == .jane }.count, 1, "a second ☆ on a starred song does not add it twice")
         XCTAssertTrue(restored.listenLater.isEmpty, "收藏 is not a play queue")

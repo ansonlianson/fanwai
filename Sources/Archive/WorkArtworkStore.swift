@@ -67,6 +67,11 @@ final class WorkArtworkStore {
                 await self.loadAppleArtist(id)
                 if self.appleArtists[id]?.isEmpty == false { return }
             }
+            if (work.isSong || work.isAlbum), let catalogID = work.catalogID, !catalogID.isEmpty,
+               let art = await self.loadAlternateStorefrontArt(catalogID: catalogID, isAlbum: work.isAlbum, work: work) {
+                self.officialWorks[work.id] = art
+                return
+            }
             let publisher = OfficialWorkArtwork.publisherPage(work) != nil
             let officialEligible = !work.isPerson && (publisher || work.bangumiID != nil || work.knowledgeID != nil)
             let file = self.directory?.appendingPathComponent("official-work-" + DiscoveryCore.digest([work.id.rawValue, work.discovery?.identitySource ?? ""]) + ".json")
@@ -106,6 +111,38 @@ final class WorkArtworkStore {
     private struct StoredOfficial: Codable {
         let workID: WorkID; let title: String; let artwork: WorkArtwork; let fetchedAt: Date
         var identity: String? = nil
+    }
+
+    private struct StorefrontArtEnvelope: Decodable {
+        struct Item: Decodable {
+            let trackId: Int?
+            let collectionId: Int?
+            let artworkUrl100: String?
+            let trackViewUrl: String?
+            let collectionViewUrl: String?
+        }
+        let results: [Item]?
+    }
+
+    /// Generalized multi-storefront iTunes cover recovery when a track/album has missing or broken art
+    /// in the local storefront (no single-label HTML scraper).
+    private func loadAlternateStorefrontArt(catalogID: String, isAlbum: Bool, work: Work) async -> WorkArtwork? {
+        guard let numericID = Int(catalogID) else { return nil }
+        let current = work.storeCountry?.lowercased() ?? ""
+        let countries = ["jp", "us", "cn"].filter { $0 != current }
+        for country in countries {
+            let url = PublicDatabaseHTTP.endpoint("itunes.apple.com", "/lookup", ["id": catalogID, "country": country])
+            guard let data = try? await PublicDatabaseHTTP.shared.get(url),
+                  let envelope = try? JSONDecoder().decode(StorefrontArtEnvelope.self, from: data),
+                  let row = envelope.results?.first(where: { isAlbum ? $0.collectionId == numericID : $0.trackId == numericID }),
+                  let raw = row.artworkUrl100, !raw.isEmpty else { continue }
+            let hiRes = raw.replacingOccurrences(of: "100x100bb", with: "600x600bb")
+            let page = row.trackViewUrl ?? row.collectionViewUrl ?? url.absoluteString
+            return WorkArtwork(id: "itunes-alt:\(country):\(catalogID)", fileTitle: "专辑封面", thumbnailURL: hiRes,
+                               sourcePageURL: page, articleURL: page, artist: nil, credit: "iTunes",
+                               licenseName: nil, licenseURL: nil, isNonFree: nil, width: 600, height: 600)
+        }
+        return nil
     }
 
     func load(_ qid: String, retry: Bool = false) async {

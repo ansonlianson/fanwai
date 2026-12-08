@@ -37,24 +37,17 @@ struct RelationMapObject: View {
     var keepsNameVisible = false
     var action: () -> Void
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    /// The camera scale while a finger pinches (0.5.9). Labels follow it continuously; their font
-    /// size itself is set from the committed scale, so text is crisp again after the pinch, and the
-    /// two meet exactly at the commit — no jump in size when the finger lifts.
-    @Environment(MapZoom.self) private var zoom: MapZoom?
     var objectScale: CGFloat { (root && entity.kind.isMusic ? 104/64 : 1) * sizeMultiplier }
     var objectHeight: CGFloat { PhysicalObject.baseSize(for: entity.kind).height * objectScale }
-    private var liveScale: CGFloat { max(0.01, zoom?.scale ?? cameraScale) }
     /// Font size in map coordinates for a given camera scale: never smaller than 10pt on screen.
-    private func nameSize(_ scale: CGFloat) -> CGFloat { Self.nameSize(scale, root: root) }
     static func nameSize(_ scale: CGFloat, root: Bool) -> CGFloat { max(root ? 14 : 12, 10 / max(scale, 0.01)) }
-    /// How much the name block must grow or shrink now so that, on screen, it already shows the
-    /// size it will be drawn at after the pinch commits.
-    private var nameFollow: CGFloat { nameSize(liveScale) / nameSize(cameraScale) }
-    /// The width the name is laid out in, in map coordinates. It follows the live scale too, so the
-    /// name is cut off at the same letter during the pinch as after it: nothing jumps when the
-    /// finger lifts (anson 11-18). `base` is the on-screen width at scale 1.
+    /// The width the name is laid out in, in map coordinates. Keeping it independent of `live`
+    /// prevents SwiftUI from re-running CoreText layout on every pinch frame while keeping the
+    /// exact same character count (`base / ref` ems) during the pinch and after commit, so
+    /// nothing jumps when the finger lifts.
     static func nameWidth(_ base: CGFloat, live: CGFloat, committed: CGFloat, root: Bool) -> CGFloat {
-        base / min(max(live, 0.01), 1) / (nameSize(live, root: root) / nameSize(committed, root: root))
+        let ref: CGFloat = root ? 14 : 12
+        return base * (nameSize(committed, root: root) / ref)
     }
     /// Names fade in over a short stretch of zoom instead of popping at a threshold.
     static func nameOpacity(live: CGFloat, always: Bool, showsRelation: Bool) -> CGFloat {
@@ -62,16 +55,13 @@ struct RelationMapObject: View {
         func ramp(_ at: CGFloat) -> CGFloat { min(1, max(0, (live - (at - 0.07)) / 0.14)) }
         return max(ramp(0.62), showsRelation ? ramp(0.42) : 0)
     }
-    private var nameOpacity: CGFloat {
-        Self.nameOpacity(live: liveScale, always: keepsNameVisible || root || focused || onPath, showsRelation: showsRelation)
-    }
     var body: some View {
         let motionReduced = reduceMotion
         Button(action: action) {
             VStack(spacing: 7) {
                 Group {
                     if ShopStyle.enabled {
-                        ShopObject(entity: entity, height: objectHeight * (root ? 1.05 : 1.3), asSleeve: root)
+                        ShopObject(entity: entity, height: objectHeight * (root ? 1.05 : 1.3), asSleeve: root, cached: true)
                             .shadow(color: .black.opacity(0.55), radius: 5, x: 2, y: 4)
                     } else {
                         PhysicalObject(entity: entity, scale: objectScale, palette: palette, discLeading: root ? 0.30 : 0.22,
@@ -79,22 +69,17 @@ struct RelationMapObject: View {
                                        showsPrintedTitle: PhysicalObject.baseSize(for: entity.kind).width*objectScale*cameraScale >= 44)
                     }
                 }
-                    .compositingGroup()
-                    // Opaque warm shading keeps unprinted paper distinct from
-                    // the blue felt, including when artwork cannot be loaded.
-                    .saturation(dimmed ? 0.85 : 1)
-                    .colorMultiply(dimmed ? (entity.kind.isMusic ? Color(white: 0.90) : Color(red: 0.82, green: 0.77, blue: 0.68)) : .white)
+                    .opacity(dimmed ? 0.66 : 1)
                     .overlay(alignment: .topLeading) {
                         if showsRelation, let label {
-                            ObjectLabel(relation: label)
-                                .scaleEffect(1 / min(liveScale, 1), anchor: .topLeading)
-                                .offset(x: -4, y: -16 / min(liveScale, 1))
-                                .zIndex(10)
+                            MapRelationLabel(label: label, committed: cameraScale).zIndex(10)
                         }
                     }
                     .background {
-                        RadialGradient(colors: [(ShopStyle.enabled ? ShopStyle.accent : palette.ac.color).opacity(0.30), .clear], center: .center, startRadius: 0, endRadius: 95)
-                            .frame(width: 190, height: 190).opacity(focused ? 1 : 0).allowsHitTesting(false)
+                        if focused {
+                            RadialGradient(colors: [(ShopStyle.enabled ? ShopStyle.accent : palette.ac.color).opacity(0.30), .clear], center: .center, startRadius: 0, endRadius: 95)
+                                .frame(width: 190, height: 190).allowsHitTesting(false)
+                        }
                     }
                     .overlay(alignment: .bottomTrailing) {
                         if pending > 0 && !expanded {
@@ -113,20 +98,9 @@ struct RelationMapObject: View {
                         CubicKeyframe(1.14, duration: 0.36)
                         CubicKeyframe(1, duration: 0.54)
                     }
-                VStack(spacing: 2) {
-                    Text(displayTitle ?? entity.title).font(.system(size: nameSize(cameraScale), weight: .semibold))
-                        .lineLimit(1).truncationMode(.tail)
-                        .frame(width: Self.nameWidth(96, live: liveScale, committed: cameraScale, root: root))
-                        .accessibilityIdentifier("map-name-" + entity.id)
-                    if let detail {
-                        Text(detail).font(.system(size: max(10, 8/max(cameraScale,0.01))))
-                            .foregroundStyle(ArtworkPalette.tx2).lineLimit(1).truncationMode(.tail)
-                            .frame(width: Self.nameWidth(112, live: liveScale, committed: cameraScale, root: root))
-                    }
-                }
-                .scaleEffect(nameFollow, anchor: .top)
-                .opacity(nameOpacity * (dimmed ? 0.58 : 1))
-                .animation(reduceMotion ? nil : .easeOut(duration: 0.15), value: keepsNameVisible || root || focused || onPath)
+                MapObjectName(id: entity.id, name: displayTitle ?? entity.title, detail: detail,
+                              root: root, committed: cameraScale, dimmed: dimmed,
+                              visible: keepsNameVisible || root || focused || onPath, showsRelation: showsRelation)
             }.frame(width: 108, alignment: .top)
                 .foregroundStyle(ArtworkPalette.tx)
                 .contentShape(.rect)
@@ -142,6 +116,51 @@ struct RelationMapObject: View {
             .overlay(Circle().strokeBorder(.white.opacity(0.4), lineWidth: 0.5))
             .rotationEffect(.degrees(-8)).shadow(color: .black.opacity(0.45), radius: 2, y: 2)
             .offset(x: 7, y: 6)
+    }
+}
+
+/// Only typography and paper labels depend on the continuous pinch. Sleeve artwork,
+/// shadows, focus animation and the button keep their existing view identities.
+private struct MapRelationLabel: View {
+    let label: String
+    let committed: CGFloat
+    @Environment(MapZoom.self) private var zoom: MapZoom?
+    var body: some View {
+        let scale = min(max(zoom?.scale ?? committed, 0.01), 1)
+        ObjectLabel(relation: label)
+            .scaleEffect(1 / scale, anchor: .topLeading)
+            .offset(x: -4, y: -16 / scale)
+    }
+}
+
+private struct MapObjectName: View {
+    let id: String
+    let name: String
+    let detail: String?
+    let root: Bool
+    let committed: CGFloat
+    let dimmed: Bool
+    let visible: Bool
+    let showsRelation: Bool
+    @Environment(MapZoom.self) private var zoom: MapZoom?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    var body: some View {
+        let live = max(0.01, zoom?.scale ?? committed)
+        let size = RelationMapObject.nameSize(committed, root: root)
+        VStack(spacing: 2) {
+            Text(name).font(.system(size: size, weight: .semibold))
+                .lineLimit(1).truncationMode(.tail)
+                .frame(width: RelationMapObject.nameWidth(96, live: live, committed: committed, root: root))
+                .accessibilityIdentifier("map-name-" + id)
+            if let detail {
+                Text(detail).font(.system(size: max(10, 8 / max(committed, 0.01))))
+                    .foregroundStyle(ArtworkPalette.tx2).lineLimit(1).truncationMode(.tail)
+                    .frame(width: RelationMapObject.nameWidth(112, live: live, committed: committed, root: root))
+            }
+        }
+        .scaleEffect(RelationMapObject.nameSize(live, root: root) / size, anchor: .top)
+        .opacity(RelationMapObject.nameOpacity(live: live, always: visible, showsRelation: showsRelation) * (dimmed ? 0.58 : 1))
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.15), value: visible)
     }
 }
 

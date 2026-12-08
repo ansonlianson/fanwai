@@ -1,5 +1,4 @@
 import SwiftUI
-import CoreImage
 import UIKit
 
 // Scheme A ("中古盘店的翻片箱"): photographed shop layers rendered offline (Design/review/CL1-store-art),
@@ -61,17 +60,20 @@ struct ShopTile: Decodable {
     let item: Item?
 }
 
-@MainActor final class ShopPlates {
+@MainActor @Observable final class ShopPlates {
     static let shared = ShopPlates()
     /// Plate width in pixels; the scene is laid out on a 402-pt-wide reference at 3x.
     static let plateWidth: CGFloat = 1206
     static let plateHeight: CGFloat = 2622
     private var mains: [String: ShopMainLayers] = [:]
     private var tiles: [String: ShopTile] = [:]
-    private var images: [String: UIImage] = [:]
+    @ObservationIgnored private var images: [String: UIImage] = [:]
+    @ObservationIgnored private var requested: Set<String> = []
+    private var imageRevision = 0
+    private let placeholder = UIImage()
     private var prewarmed = false
     private let root = Bundle.main.resourceURL?.appendingPathComponent("ShopPlates")
-    var isAvailable: Bool { root.map { FileManager.default.fileExists(atPath: $0.appendingPathComponent("lp/layers.json").path) } ?? false }
+    @ObservationIgnored private(set) lazy var isAvailable = root.map { FileManager.default.fileExists(atPath: $0.appendingPathComponent("lp/layers.json").path) } ?? false
 
     func main(_ name: String) -> ShopMainLayers? {
         if let m = mains[name] { return m }
@@ -90,19 +92,37 @@ struct ShopTile: Decodable {
     func image(_ folder: String, _ file: String) -> UIImage {
         let key = folder + "/" + file
         if let i = images[key] { return i }
-        // Decoded once and kept decoded; otherwise a full-plate PNG is decoded again on the
-        // main thread whenever a page holding it is drawn anew (mid-push or mid-swipe-back).
-        let i = root.flatMap { UIImage(contentsOfFile: $0.appendingPathComponent(folder).appendingPathComponent(file).path) }
-            .map { $0.preparingForDisplay() ?? $0 } ?? UIImage()
-        images[key] = i
-        return i
+        _ = imageRevision
+        guard let root, requested.insert(key).inserted else { return placeholder }
+        let url = root.appendingPathComponent(key)
+        Task {
+            let plate = await Task.detached(priority: .userInitiated) {
+                UIImage(contentsOfFile: url.path).map { PreparedPlate(image: $0.preparingForDisplay() ?? $0) }
+            }.value
+            if let plate, images[key] == nil {
+                images[key] = plate.image
+                imageRevision += 1
+            }
+        }
+        return placeholder
     }
+    // Exporters and sprite compositors require all pixels on their first call.
+    func requiredImage(_ folder: String, _ file: String) -> UIImage {
+        let key = folder + "/" + file
+        if let image = images[key] { return image }
+        guard let root, let image = UIImage(contentsOfFile: root.appendingPathComponent(key).path) else { return placeholder }
+        return image
+    }
+
+    /// Decoded world plates share the same cache as the crate tiles.
+    func worldImage(_ path: String) -> UIImage { image("world-b", path) }
+
     /// Decode the shop photographs off the main thread at launch, so the first page that shows
     /// them, often in the middle of a transition, does not stall on decoding (0.5.8).
     func prewarm() {
         guard let root, !prewarmed else { return }
         prewarmed = true
-        let folders = ["lp", "lp_paused", "bd", "book", "person"]
+        let folders = ["world-b", "world-b/world", "world-b/light", "world-b/kit", "lp", "lp_paused", "wall", "bd", "book", "person"]
             + ["anon", "empty", "cd", "bd", "game", "video", "book", "person", "end"].map { "tiles/" + $0 }
         Task.detached(priority: .utility) {
             var prepared: [String: PreparedPlate] = [:]
@@ -117,6 +137,7 @@ struct ShopTile: Decodable {
             }
             await MainActor.run {
                 for (key, plate) in prepared where ShopPlates.shared.images[key] == nil { ShopPlates.shared.images[key] = plate.image }
+                ShopPlates.shared.imageRevision += 1
             }
         }
     }
@@ -197,7 +218,12 @@ struct ShopCover: View {
     let title: String
     var placeholder = false
     var workID: WorkID? = nil
+    /// What to print when no picture is found (0.5.51 covers v4); else from the work, else from `tile`.
+    var face: PrintedFace? = nil
+    var tile: String? = nil
     var sharedPresentation: ArtworkPresentation? = nil
+    var onImageReady: ((String, UIImage) -> Void)? = nil
+    var onPrintedReady: (() -> Void)? = nil
     @Environment(Library.self) private var library
     @Environment(\.scenePhase) private var scenePhase
     @State private var store = WorkArtworkStore.shared
@@ -221,12 +247,15 @@ struct ShopCover: View {
     private var work: Work? {
         workID.flatMap { library.catalog.works[library.catalog.canonicalID(for: $0)] }
     }
-    private var selectedArtwork: String? {
-        if printedReview { return nil }
+    static func resolveArtwork(artwork: String?, work: Work?, catalog: CatalogStore, store: WorkArtworkStore, failedURLs: Set<String> = []) -> String? {
         let observed = artwork?.hasPrefix("observed-cover-") == true ? artwork : nil
-        let options = [observed, work.flatMap { ArtworkLocation.displayValue(for: $0, catalog: library.catalog, excluding: failedURLs) },
+        let options = [observed, work.flatMap { ArtworkLocation.displayValue(for: $0, catalog: catalog, excluding: failedURLs) },
             artwork, work?.art, work.flatMap { store.metadata(for: $0)?.thumbnailURL }]
         return options.compactMap { $0 }.first { !$0.isEmpty && !failedURLs.contains($0) }
+    }
+    private var selectedArtwork: String? {
+        if printedReview { return nil }
+        return Self.resolveArtwork(artwork: artwork, work: work, catalog: library.catalog, store: store, failedURLs: failedURLs)
     }
     private var requestKey: String {
         [workID?.rawValue ?? "", work?.knowledgeID ?? "", work?.bangumiID ?? "", work?.art ?? "",
@@ -240,7 +269,7 @@ struct ShopCover: View {
     var body: some View {
         let chosen = selectedArtwork
         let searching = searching
-        let picture = placeholder ? nil : presentation.image(for: artworkIdentity, source: chosen)
+        let picture = placeholder ? nil : (WorldReview.image(artwork) ?? presentation.image(for: artworkIdentity, source: chosen))
         let loading = chosen != nil && picture == nil && endedArtwork != chosen
         let state: CoverState = picture != nil ? .picture : (loading || (searching && !waitedOut)) ? .waiting : .printed
         GeometryReader { geo in
@@ -250,11 +279,20 @@ struct ShopCover: View {
                     Image(uiImage: PrintedTexture.fibres).resizable(resizingMode: .tile).opacity(0.18)
                 } else {
                     ZStack {
-                        fallback(state)
                         if let picture {
                             Image(uiImage: picture).resizable().scaledToFill()
                                 .transition(.opacity)
-                                .onAppear { if let chosen { measureShown(chosen) } }
+                                .onAppear {
+                                    if let chosen {
+                                        measureShown(chosen)
+                                        onImageReady?(chosen, picture)
+                                    }
+                                }
+                        } else {
+                            fallback(state)
+                                .onChange(of: state, initial: true) { _, next in
+                                    if next == .printed { onPrintedReady?() }
+                                }
                         }
                     }
                     .modifier(CoverReveal(value: state))
@@ -317,19 +355,20 @@ struct ShopCover: View {
     }
     /// The cover's own stock. Waiting: blank, with light crossing it. Printed: the title, because
     /// no picture was found. Under a picture it is simply covered.
+    private var printedFace: PrintedFace {
+        face ?? work.map { PrintedFace.of($0, title: title) } ?? tile.map { PrintedFace(tile: $0, title: title) } ?? PrintedFace(kind: .other, title: title)
+    }
     private func fallback(_ state: CoverState) -> some View {
         GeometryReader { geometry in
-            let pad = min(10, geometry.size.width * 0.08)
-            let layout = PrintedCoverTypography.layout(title, width: max(1, geometry.size.width - pad * 2), height: max(1, geometry.size.height - pad * 2))
             ZStack {
                 Color(red: 0.914, green: 0.886, blue: 0.824)
                 Image(uiImage: PrintedTexture.fibres).resizable(resizingMode: .tile).opacity(0.2)
-                VStack(spacing: 0) {
-                    ForEach(Array(layout.lines.enumerated()), id: \.offset) { _, line in
-                        Text(line).font(.system(size: layout.fontSize, weight: .semibold)).lineLimit(1).fixedSize()
-                    }
-                }.foregroundStyle(Color(red: 0.122, green: 0.102, blue: 0.078)).multilineTextAlignment(.center).padding(pad)
-                    .opacity(state == .printed ? 1 : 0)
+                if state == .printed, geometry.size.width > 1, geometry.size.height > 1 {
+                    // Drawn at the pixels it is shown at; the faces are small, a few per screen.
+                    Image(uiImage: PrintedCoverArt.face(printedFace, size: CGSize(width: geometry.size.width * 3, height: geometry.size.height * 3)))
+                        .resizable().interpolation(.high)
+                        .transition(.opacity)
+                }
                 if state == .waiting { CoverSheen(strength: 0.85).transition(.opacity) }
             }.frame(width: geometry.size.width, height: geometry.size.height)
         }
@@ -356,30 +395,17 @@ struct ShopTabText: View {
 
 /// The relation map stays inside the shop: the same photograph, out of focus and dimmed.
 struct ShopMapBackdrop: View {
-    @MainActor static let blurred: UIImage? = {
-        guard let m = ShopPlates.shared.main("lp_paused"), let bg = m.bg,
-              let cg = ShopPlates.shared.image("lp_paused", bg).cgImage else { return nil }
-        let scale: CGFloat = 0.25
-        let input = CIImage(cgImage: cg).transformed(by: CGAffineTransform(scaleX: scale, y: scale))
-        // 22 pt on a 402-pt-wide screen ≈ 16 px at a quarter of the 1206-px plate.
-        let blurred = input.clampedToExtent().applyingGaussianBlur(sigma: 16).cropped(to: input.extent)
-        let context = CIContext(options: [.useSoftwareRenderer: false])
-        guard let out = context.createCGImage(blurred, from: input.extent) else { return nil }
-        return UIImage(cgImage: out)
-    }()
+    @MainActor static var blurred: UIImage { ShopPlates.shared.image("lp_paused", "map-backdrop.png") }
     var body: some View {
         GeometryReader { geo in
             let k = geo.size.width / ShopPlates.plateWidth
             ZStack {
                 ShopNowPage.base
-                if let blurred = Self.blurred {
-                    // Blurred once, at a quarter of the plate's size, instead of a live 22-pt blur
-                    // that every glass control above it (scope bar, tabs, map) re-samples per frame.
-                    Image(uiImage: blurred).resizable().interpolation(.medium)
-                        .frame(width: ShopPlates.plateWidth * k, height: ShopPlates.plateHeight * k)
-                        .opacity(0.8)
-                        .frame(width: geo.size.width, height: geo.size.height, alignment: .top)
-                }
+                // The bundled quarter-size plate is prefiltered and decoded with the other shop images.
+                Image(uiImage: Self.blurred).resizable().interpolation(.medium)
+                    .frame(width: ShopPlates.plateWidth * k, height: ShopPlates.plateHeight * k)
+                    .opacity(0.8)
+                    .frame(width: geo.size.width, height: geo.size.height, alignment: .top)
                 LinearGradient(colors: [.black.opacity(0.62), .black.opacity(0.40), .black.opacity(0.72)], startPoint: .top, endPoint: .bottom)
             }
             .frame(width: geo.size.width, height: geo.size.height).clipped()

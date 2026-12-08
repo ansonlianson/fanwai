@@ -203,7 +203,47 @@ final class Library {
     var playbackPlatform = PlaybackPlatform.apple {
         didSet {
             preferences.set(playbackPlatform.rawValue, forKey: "playback.platform.v1")
-            if playbackPlatform != oldValue { listening.cancel() }
+            guard playbackPlatform != oldValue else { return }
+            listening.cancel()
+            completionSnapshot = nil
+            clearPlaybackFeedback()
+            if playbackPlatform == .apple {
+                receivePlayback(music.snapshot)
+            } else {
+                currentTrack = nil
+                currentPlaybackMetadata = nil
+                currentEntryID = nil
+                playbackObservationID = nil
+                canControlPlayback = false
+                canPlayCatalog = false
+                isPlaying = false
+                isPlaybackUnidentified = false
+                next = nil
+                showNewTrack = false
+                playerPresented = false
+            }
+        }
+    }
+    private var storedFallbackRaw: String? = nil
+    /// Secondary listening platform used when the primary platform lacks a track or fails to play.
+    /// Defaults to NetEase when Apple Music is primary so related works and uncataloged tracks
+    /// can always fall back cleanly; explicitly persisted as "none" when turned off.
+    var fallbackPlatform: PlaybackPlatform? {
+        get {
+            if storedFallbackRaw == "none" { return nil }
+            if let raw = storedFallbackRaw, let value = PlaybackPlatform(rawValue: raw) {
+                return value == playbackPlatform ? nil : value
+            }
+            return playbackPlatform == .apple ? .netease : nil
+        }
+        set {
+            if let value = newValue, value != playbackPlatform {
+                storedFallbackRaw = value.rawValue
+                preferences.set(value.rawValue, forKey: "playback.fallbackPlatform.v1")
+            } else {
+                storedFallbackRaw = "none"
+                preferences.set("none", forKey: "playback.fallbackPlatform.v1")
+            }
         }
     }
     /// First run (ONBOARDING, 2026-11-18): set once the listening app and the model have been
@@ -293,6 +333,7 @@ final class Library {
         listening = ListeningRouter(defaults: defaults, catalog: domesticCatalog)
         preferences = defaults
         playbackPlatform = defaults.string(forKey: "playback.platform.v1").flatMap(PlaybackPlatform.init(rawValue:)) ?? .apple
+        storedFallbackRaw = defaults.string(forKey: "playback.fallbackPlatform.v1")
         // Someone who already answered the old 用什么听歌 sheet has been through the first run.
         onboardingDone = defaults.bool(forKey: "onboarding.done.v1") || defaults.bool(forKey: "domestic.platformAsked")
         demoMode = arguments.contains("--demo") || arguments.contains(where: { $0.hasPrefix("--scene=") || $0.hasPrefix("--experience=") })
@@ -453,7 +494,7 @@ final class Library {
         defer { measurement?.end() }
         let connected = snapshot.authorization == .authorized
         if musicConnected != connected { musicConnected = connected }
-        guard !demoMode else { return }
+        guard playbackPlatform == .apple, !demoMode else { return }
         if activePlaybackCommand != .skipToNext && activePlaybackCommand != .playNow,
            let before = completionSnapshot, MusicPlaybackCompletion.finished(before, snapshot) {
             let completed = before.collectionEnd ?? before.nowPlaying?.catalogID.map { MusicQueueSelection(catalogID: $0, kind: .song) }
@@ -548,7 +589,7 @@ final class Library {
     }
 
     func togglePlayback() {
-        guard canControlPlayback else { return }
+        guard playbackPlatform == .apple, canControlPlayback else { return }
         if demoMode { isPlaying.toggle(); return }
         let command: MusicPlaybackCommand = isPlaying ? .pause : .resume
         guard let context = beginPlaybackAction(command, id: nil) else { return }
@@ -615,7 +656,7 @@ final class Library {
 
     private func handle(_ result: MusicPlaybackActionResult, command: MusicPlaybackCommand, id: WorkID?, context: PlaybackActionContext) {
         pendingSong = nil; activePlaybackCommand = nil
-        let relevant = songSheet == nil || songSheet == id
+        let relevant = playbackPlatform == .apple && (songSheet == nil || songSheet == id)
         let target = id ?? context.originTrack
         let requestedCatalogID = id.flatMap { catalog.work($0).queueSelection?.catalogID }
         var resolvedResult = result
@@ -638,7 +679,7 @@ final class Library {
         case .success(let receipt):
             uncertainOperations[context.key] = nil
             if relevant { clearPlaybackFeedback() }
-            if receipt.command == .insertNext, let id {
+            if playbackPlatform == .apple, receipt.command == .insertNext, let id {
                 next = id
                 nextOriginEntryID = context.originObservationID
                 if songSheet == id { songSheet = nil }
@@ -942,6 +983,9 @@ final class Library {
         flushPendingWritesBeforeTermination()
         if persistenceError != nil { saved = prior; return }
         if let capture { outbox.record(capture, saved: saved.contains(id)) }
+        if !restoring, !demoMode, !navigationFixtureActive {
+            UsageStats.shared.record(.star, ["on": saved.contains(id) ? "1" : "0", "kind": catalog.work(id).kind == "歌曲" ? "song" : "work"])
+        }
     }
     func toggleLater(_ rawID: WorkID) {
         let id = catalog.canonicalID(for: rawID)
@@ -1060,15 +1104,29 @@ final class Library {
     /// The user explicitly chose immediate playback. Failure leaves an exact
     /// Music URL available to the caller; it never triggers an automatic retry.
     func playLinkedMusic(_ rawID: WorkID) async -> Bool {
-        guard playbackPlatform == .apple else { return false }
+        await playLinkedMusicAttempt(rawID) == .played
+    }
+    func playLinkedMusicAttempt(_ rawID: WorkID) async -> ListeningRouter.AppleAttempt {
+        guard playbackPlatform == .apple else { return .external(nil) }
         let id = catalog.canonicalID(for: rawID)
-        guard let work = catalog.works[id], work.appleMusicURL != nil,
-              let selection = work.queueSelection,
-              let context = beginPlaybackAction(.playNow, id: id) else { return false }
+        guard let work = catalog.works[id], let url = work.appleMusicURL else { return .unavailable }
+        guard let selection = work.queueSelection else { return .external(url) }
+        guard let context = beginPlaybackAction(.playNow, id: id) else { return .uncertain }
         let result = await music.playStoreSelection(selection)
         handle(result, command: .playNow, id: id, context: context)
-        if case .success = result { return playbackError == nil }
-        return false
+        switch result {
+        case .success:
+            return playbackError == nil ? .played : .uncertain
+        case .uncertain:
+            return .uncertain
+        case .failure(let failure):
+            switch failure.code {
+            case .catalogUnavailable, .notPlayable, .subscriptionUnavailable:
+                return .unavailable
+            default:
+                return .external(url)
+            }
+        }
     }
     func playListenLater() async -> Bool {
         guard playbackPlatform == .apple else { return false }
@@ -1143,7 +1201,7 @@ final class Library {
         Task { handle(await music.playNow(catalogID: catalogID), command: .playNow, id: id, context: context) }
     }
     func skip() {
-        guard canControlPlayback else { return }
+        guard playbackPlatform == .apple, canControlPlayback else { return }
         if demoMode {
             playing = next ?? (playing == .pool ? .jane : .distance)
             currentTrack = playing; next = nil; showNewTrack = reading != playing

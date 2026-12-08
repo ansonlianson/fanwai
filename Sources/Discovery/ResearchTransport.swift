@@ -37,22 +37,28 @@ struct ResearchHTTP: Sendable {
         request.httpMethod = "POST"; request.httpBody = body
         request.setValue("Bearer " + credential, forHTTPHeaderField: "Authorization")
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        TrialRelay.mark(&request)
         var recorded = false
         do {
-            let prepared = request
-            let (data, status): (Data, Int) = try await withThrowingTaskGroup(of: (Data, Int).self) { group in
-                group.addTask {
-                    let (data, response) = try await session.data(for: prepared)
-                    return (data, (response as? HTTPURLResponse)?.statusCode ?? 0)
+            let session = self.session
+            // Relay requests carry the lookup's marks and a current session (TrialRelay.exchange).
+            let (data, response) = try await TrialRelay.exchange(request) { prepared in
+                try await withThrowingTaskGroup(of: (Data, HTTPURLResponse).self) { group in
+                    group.addTask {
+                        let (data, response) = try await session.data(for: prepared)
+                        let http = response as? HTTPURLResponse
+                            ?? HTTPURLResponse(url: prepared.url!, statusCode: 0, httpVersion: nil, headerFields: nil)!
+                        return (data, http)
+                    }
+                    group.addTask { try await Task.sleep(for: .seconds(timeout)); throw Failure.deadline }
+                    defer { group.cancelAll() }
+                    guard let value = try await group.next() else { throw Failure.badReply }; return value
                 }
-                group.addTask { try await Task.sleep(for: .seconds(timeout)); throw Failure.deadline }
-                defer { group.cancelAll() }
-                guard let value = try await group.next() else { throw Failure.badReply }; return value
             }
+            let status = response.statusCode
             await budget.record(.init(kind: kind, status: status, seconds: Date().timeIntervalSince(started)))
             recorded = true
             // The relay said no (the pass ran out, the day's free lookups are gone): ask it what is left.
+            try TrialRelay.checkBudget(data, status: status, url: url)
             if status != 200, url.host == TrialAccess.relayHost { await TrialAccess.shared.refresh() }
             guard status == 200 else { throw Failure.http(status) }
             guard data.count <= 4_000_000 else { throw Failure.replyTooLarge }
@@ -82,6 +88,22 @@ struct ResearchMaterialCollector: Sendable {
     }
     private struct FetchReply: Decodable, Sendable { let title: String?; let content: String? }
 
+    /// Language-matched intent for the search reranker: never injects Chinese text into English/Japanese queries
+    /// and never binds artist-free lineage/cover queries back to the cover performer.
+    static func oriQuestion(for query: ResearchQuery, topic: ResearchTopic) -> String {
+        let q = query.text
+        if ResearchMaterials.hasKana(q) {
+            let suffix = query.purpose == .story ? " 楽曲解説 インタビュー 制作秘話" : " 原曲 出典 関連作品"
+            return String((q + suffix).prefix(128))
+        }
+        if q.range(of: #"\p{Han}"#, options: .regularExpression) != nil {
+            let suffix = query.purpose == .story ? " 创作背景 采访 幕后故事" : " 原曲 改编 关联作品"
+            return String((q + suffix).prefix(128))
+        }
+        let suffix = query.purpose == .story ? " song interview making of behind the song" : " original song composer adaptation"
+        return String((q + suffix).prefix(128))
+    }
+
     func collect(_ topic: ResearchTopic, credential: String, queries override: [ResearchQuery]? = nil,
                  storyOnly: Bool = false,
                  previousPages: [ResearchPage] = []) async throws -> ResearchMaterialCollection {
@@ -93,7 +115,7 @@ struct ResearchMaterialCollector: Sendable {
             for (index, query) in queries.enumerated() {
                 group.addTask {
                     guard let body = try? JSONSerialization.data(withJSONObject: ["query": query.text, "count": 8, "need_content": true,
-                        "ori_question": String((topic.title + " " + topic.creator + " 作品关联与创作经过").prefix(128))]) else { return (index, [], nil) }
+                        "ori_question": Self.oriQuestion(for: query, topic: topic)]) else { return (index, [], nil) }
                     let data: Data
                     do {
                         data = try await http.post(TrialRelay.toolURL("search", credential: credential),
@@ -120,8 +142,20 @@ struct ResearchMaterialCollector: Sendable {
         try Task.checkCancellation()
         let searchSeconds = Date().timeIntervalSince(started), fetchStart = Date()
         var pages = previousPages + batches, missing: [ResearchPage] = [], seen: Set<String> = []
-        if Set(pages.filter { $0.text.count >= 160 }.map(\.url)).count < 4 {
-            for page in pages where page.text.count < 160 && seen.insert(page.url).inserted {
+        // Smart authoritative fetch: prioritize genuinely truncated (< 320 char) high-value editorial/interview
+        // pages with a tight 2.5s timeout so slow third-party hosts never stall the lookup.
+        let highValueTruncated = pages
+            .filter { $0.text.count < 320 && ResearchMaterials.domainTierAdjustment(url: $0.url, title: $0.title) > 0 }
+            .sorted {
+                let a = ResearchMaterials.domainTierAdjustment(url: $0.url, title: $0.title) + Int(($0.searchRank ?? 0) * 10)
+                let b = ResearchMaterials.domainTierAdjustment(url: $1.url, title: $1.title) + Int(($1.searchRank ?? 0) * 10)
+                return a > b
+            }
+        for page in highValueTruncated where seen.insert(page.url).inserted {
+            missing.append(page); if missing.count == 2 { break }
+        }
+        if missing.count < 2, Set(pages.filter { $0.text.count >= 160 }.map(\.url)).count < 4 {
+            for page in pages where page.text.count < 160 && ResearchMaterials.domainTierAdjustment(url: page.url, title: page.title) >= 0 && seen.insert(page.url).inserted {
                 missing.append(page); if missing.count == 2 { break }
             }
         }
@@ -131,7 +165,7 @@ struct ResearchMaterialCollector: Sendable {
                 group.addTask {
                     guard let body = try? JSONEncoder().encode(["url": page.url]),
                           let data = try? await http.post(TrialRelay.toolURL("fetch", credential: credential), body: body,
-                            credential: credential, kind: "fetch", timeout: 6),
+                            credential: credential, kind: "fetch", timeout: 2.5),
                           let reply = try? JSONDecoder().decode(FetchReply.self, from: data),
                           let text = reply.content, text.count >= 160 else { return nil }
                     return ResearchPage(url: page.url, title: reply.title ?? page.title, text: String(text.prefix(80_000)),

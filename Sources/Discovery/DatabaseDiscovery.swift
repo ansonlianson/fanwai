@@ -85,16 +85,21 @@ actor DatabaseDiscovery {
             self.exact = exact
         }
     }
+    /// The free databases run before the model and used to have no time limit: one site that does not
+    /// answer (Wikidata without a VPN) held the whole lookup for half a minute or more (0.5.53).
+    nonisolated static let budget: Duration = .seconds(10)
     func resolve(_ work: Work, known: [Work], onPartial: (@Sendable (DatabaseDiscoveryResult) async -> Void)? = nil) async -> DatabaseDiscoveryResult {
         let started = Date()
-        return await withTaskGroup(of: DatabaseDiscoveryResult.self) { group in
-            group.addTask { await self.isolated("MusicBrainz") { try await self.musicBrainz(work) } }
+        return await withTaskGroup(of: DatabaseDiscoveryResult?.self) { group in
+            var expected = 0
+            group.addTask { await self.isolated("MusicBrainz") { try await self.musicBrainz(work) } }; expected += 1
             for host in ["vocadb.net", "touhoudb.com"] {
-                group.addTask { await self.isolated(host) { try await self.vocal(work, host: host) } }
+                group.addTask { await self.isolated(host) { try await self.vocal(work, host: host) } }; expected += 1
             }
-            group.addTask { await self.isolated("Wikidata") { try await self.wikidata(work) } }
-            group.addTask { await self.isolated("Bangumi") { try await self.bangumi(work) } }
+            group.addTask { await self.isolated("Wikidata") { try await self.wikidata(work) } }; expected += 1
+            group.addTask { await self.isolated("Bangumi") { try await self.bangumi(work) } }; expected += 1
             if let exact, work.catalogTrack != nil || work.knowledgeID != nil || work.bangumiID != nil {
+                expected += 1
                 group.addTask {
                     do {
                         let result = try await exact.resolve(work, known: known) { value in
@@ -104,8 +109,11 @@ actor DatabaseDiscovery {
                     } catch { return .init(failures: ["Wikidata/Bangumi: " + CatalogError.message(error)]) }
                 }
             }
-            var values: [DatabaseDiscoveryResult] = [], first: Double?
+            // The time limit: whatever has arrived by then is used, the rest is stopped.
+            group.addTask { try? await Task.sleep(for: Self.budget); return nil }
+            var values: [DatabaseDiscoveryResult] = [], first: Double?, timedOut = false
             for await raw in group {
+                guard let raw else { timedOut = true; group.cancelAll(); break }
                 let value = Self.withoutVocals(raw)
                 values.append(value)
                 let destinations = Dictionary(value.snapshot.works.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
@@ -113,8 +121,11 @@ actor DatabaseDiscovery {
                     edge.predicate != .performanceOf && destinations[edge.to]?.isPerson == false && destinations[edge.to]?.isAlbum == false
                 }) { first = Date().timeIntervalSince(started) }
                 await onPartial?(value)
+                // Every source has answered: the time limit is not needed any more.
+                if values.count == expected { group.cancelAll(); break }
             }
             var result = DatabaseDiscoveryResult.combine(values)
+            if timedOut { result.failures.append("time limit: \(values.count)/\(expected) sources answered") }
             result.firstCardSeconds = first; result.seconds = Date().timeIntervalSince(started)
             return result
         }

@@ -32,10 +32,6 @@ final class NextWorkPrefetch {
         return result
     }
 
-    /// 设置 › 提前查卡片的关联: the paid, model-backed prefetch. Off by default.
-    static let paidKey = "research.prefetchNextLevel"
-    /// What one card's relations-only lookup uses (measured 0.058–0.066 yuan on DeepSeek Flash, 11-18).
-    static func cardCost(_ price: ModelPrice?) -> Double? { price?.cost(inputTokens: 16_000, outputTokens: 700, searches: 5) }
     func prepare(_ targets: [WorkID], root: WorkID? = nil, library: Library, research: LeadResearch) async {
         guard !constrained else { return }
         do { try await Task.sleep(for: .milliseconds(400)) } catch { return }
@@ -47,10 +43,9 @@ final class NextWorkPrefetch {
             _ = await (first, second)
         }
         // One level further, from the free databases (no model, no cost): the cards' own relations.
-        guard !Task.isCancelled, !constrained, let root else { return }
+        // The model-backed prefetch is gone (0.5.46, anson 11-30: lookups start on 此刻 only).
+        guard !Task.isCancelled, !constrained, root != nil else { return }
         await research.prefetchRelations(targets, library: library)
-        guard !Task.isCancelled, !constrained, UserDefaults.standard.bool(forKey: Self.paidKey) else { return }
-        await research.prefetchWithModel(targets, root: root, library: library)
     }
     private func prepareOne(_ id: WorkID?, library: Library, research: LeadResearch) async {
         guard let id, !Task.isCancelled, !constrained else { return }

@@ -1,7 +1,11 @@
 package main
 
 import (
+	"bytes"
+	"context"
 	"encoding/json"
+	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -11,6 +15,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 )
 
 func (h *harness) open(token string) string {
@@ -103,6 +108,53 @@ func TestDuplicateOpenRequestsUseOnePaidCall(t *testing.T) {
 	}
 }
 
+// REQ-1202 #1 (B): the phone left in the middle of a model call. The relay still finishes it, and the
+// same lookup asking again on return gets that answer without a second paid call; another lookup does not.
+func TestAnAnswerThePhoneLeftIsFinishedAndKeptForTheSameLookup(t *testing.T) {
+	h := setup(t)
+	var calls int32
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		atomic.AddInt32(&calls, 1)
+		time.Sleep(300 * time.Millisecond)
+		_, _ = w.Write([]byte(`{"choices":[{"message":{"content":"finished"}}],"usage":{"prompt_tokens":10,"completion_tokens":5,"prompt_cache_hit_tokens":0,"prompt_cache_miss_tokens":10}}`))
+	}))
+	defer upstream.Close()
+	h.relay.upstream = upstream.URL
+	token := "fwt_" + strings.Repeat("e", 64)
+	h.open(token)
+	body, _ := json.Marshal(map[string]any{"messages": []any{map[string]any{"role": "user", "content": "the same prompt"}}})
+	ask := func(run string, wait time.Duration) (int, string) {
+		ctx, cancel := context.WithTimeout(context.Background(), wait)
+		defer cancel()
+		q, _ := http.NewRequestWithContext(ctx, "POST", h.api.URL+"/ds/chat/completions", bytes.NewReader(body))
+		q.Header.Set("Authorization", "Bearer "+token)
+		for k, v := range song("song", run) {
+			q.Header.Set(k, v)
+		}
+		resp, err := http.DefaultClient.Do(q)
+		if err != nil {
+			return 0, ""
+		}
+		defer resp.Body.Close()
+		raw, _ := io.ReadAll(resp.Body)
+		return resp.StatusCode, string(raw)
+	}
+	if status, _ := ask("run1", 50*time.Millisecond); status != 0 {
+		t.Fatalf("the phone was meant to give up, got %d", status)
+	}
+	time.Sleep(500 * time.Millisecond)
+	if atomic.LoadInt32(&calls) != 1 {
+		t.Fatalf("upstream calls = %d", calls)
+	}
+	status, reply := ask("run1", 5*time.Second)
+	if status != 200 || !strings.Contains(reply, "finished") || atomic.LoadInt32(&calls) != 1 {
+		t.Fatalf("resumed lookup paid again or got nothing: %d %q calls=%d", status, reply, calls)
+	}
+	if status, _ := ask("run2", 5*time.Second); status != 200 || atomic.LoadInt32(&calls) != 2 {
+		t.Fatalf("a new lookup must get a fresh answer: %d calls=%d", status, calls)
+	}
+}
+
 func TestSuccessfulAnswerWithoutUsageKeepsConservativeBudget(t *testing.T) {
 	h := setup(t)
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -161,6 +213,7 @@ func TestBudgetModesRestartAndCacheRemainAvailable(t *testing.T) {
 	if _, ok := restarted.reserveSpend(httptest.NewRecorder(), a, "search", nil, cfg); ok {
 		t.Fatal("restart bypassed budget")
 	}
+	a.pass.Exempt = true
 	cfg.BudgetMode = "alert"
 	reservation, ok := restarted.reserveSpend(httptest.NewRecorder(), a, "search", nil, cfg)
 	if !ok {
@@ -199,5 +252,71 @@ func TestUsageAdministrationDoesNotExposeTokensOrChangeFeedback(t *testing.T) {
 	raw, _ := json.Marshal(records)
 	if strings.Contains(string(raw), hashToken(token)) || strings.Contains(string(raw), "devices") {
 		t.Fatal("auth exposed in management")
+	}
+}
+
+func TestEachPassUsesIndependentDailyBudget(t *testing.T) {
+	h := setup(t)
+	owner := "fwt_" + strings.Repeat("1", 64)
+	regular := "fwt_" + strings.Repeat("2", 64)
+	other := "fwt_" + strings.Repeat("9", 64)
+	h.open(other)
+	ownerID := h.open(owner)
+	h.open(regular)
+	// 0.5.68: 免上限 is a per-installation switch in the admin, not a config number.
+	if status, _, _ := h.post(h.admin, "/admin/installation-update", "", nil, map[string]any{"id": ownerID, "exempt": true}); status != 200 {
+		t.Fatal("exempt toggle", status)
+	}
+	if err := h.relay.cfg.update(func(c *Config) { c.DailyCostCNY = toolCost }); err != nil {
+		t.Fatal(err)
+	}
+	lookup := func(token, query string, want int) {
+		t.Helper()
+		status, reply, _ := h.post(h.api, "/ds/v1/tools/search", token, song(query, "r"), map[string]any{"query": query})
+		if status != want || (want == 429 && (errType(reply) != "personal_daily_budget" || !strings.Contains(fmt.Sprint(reply), "联系作者"))) || (want == 503 && errType(reply) != "service_budget") {
+			t.Fatalf("%s: %d %v", query, status, reply)
+		}
+	}
+	lookup(owner, "owner-first", 200)
+	lookup(regular, "shared-budget", 200)
+	lookup(regular, "over-budget", 429)
+	lookup(other, "separate-budget", 200)
+	lookup(owner, "owner-after", 200)
+	for token, wantPaused := range map[string]bool{owner: false, regular: true} {
+		status, view, _ := h.post(h.api, "/v1/trial/device", token, nil, map[string]any{})
+		if status != 200 || view["budgetPaused"] != wantPaused {
+			t.Fatalf("status disagrees with search: %v", view)
+		}
+	}
+	h.relay.mu.Lock()
+	day := *h.relay.day()
+	h.relay.mu.Unlock()
+	if day.DailyExemptCostCNY != 2*toolCost || day.CostCNY != 4*toolCost {
+		t.Fatalf("wrong ledger: %+v", day)
+	}
+	if err := h.relay.cfg.update(func(c *Config) { c.MonthlyCostCNY = 3 * toolCost }); err != nil {
+		t.Fatal(err)
+	}
+	lookup(owner, "month-full", 503)
+}
+
+func TestOwnerReservationSurvivesRestartOutsideDailyBudget(t *testing.T) {
+	h := setup(t)
+	id := h.open("fwt_" + strings.Repeat("3", 64))
+	cfg := h.relay.cfg.get()
+	cfg.DailyCostCNY = toolCost
+	h.relay.state.Passes[id].Exempt = true
+	a := &admitted{pass: h.relay.state.Passes[id]}
+	if _, ok := h.relay.reserveSpend(httptest.NewRecorder(), a, "search", nil, cfg); !ok {
+		t.Fatal("owner reservation rejected")
+	}
+	if h.relay.personalBudgetReached(cfg, &Pass{Code: "other"}, today(), toolCost) {
+		t.Fatal("owner reservation consumed shared headroom")
+	}
+	restarted := newRelay(h.relay.cfg.path, h.relay.dataDir, realKey, h.fake.server.URL)
+	restarted.state.Passes[id].Exempt = false // un-exempting later does not reclassify what was spent
+	day := restarted.day()
+	if day.CostCNY != toolCost || day.UncertainCNY != toolCost || day.DailyExemptCostCNY != toolCost || restarted.personalBudgetReached(cfg, &Pass{Code: "other"}, today(), toolCost) {
+		t.Fatalf("restart reclassified owner costs: %+v", day)
 	}
 }

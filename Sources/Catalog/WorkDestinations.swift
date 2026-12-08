@@ -292,7 +292,7 @@ struct PageLink: Identifiable, Hashable, Sendable {
             guard let result = await MetadataTransport.shared.response(url, timeout: 6) else { return nil }
             return try? JSONSerialization.jsonObject(with: result.data)
         }
-        if url.host == "itunes.apple.com" { do { try await ITunesRequestLimiter.shared.charge() } catch { return nil } }
+        if url.host == "itunes.apple.com" { do { try await ITunesRequestLimiter.shared.charge(url) } catch { return nil } }
         var request = URLRequest(url: url, timeoutInterval: 6)
         request.setValue(SourceHTTP.userAgent, forHTTPHeaderField: "User-Agent")
         guard let (data, response) = try? await PianwaiRuntime.session.data(for: request),

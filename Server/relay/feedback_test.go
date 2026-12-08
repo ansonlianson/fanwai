@@ -162,6 +162,32 @@ func TestFeedbackSanitizesOnlyAllowedSnapshotFields(t *testing.T) {
 		t.Fatal("invalid id")
 	}
 }
+
+func TestFeedbackRemovesInstallationCredentialsBeforeSaving(t *testing.T) {
+	h := setup(t)
+	in := feedbackFixture()
+	current := "fwt_" + strings.Repeat("ab", 32)
+	legacy := "fwt_" + strings.Repeat("cd", 24)
+	in.Note = "查歌时" + current + "，另一次是" + legacy
+	in.Snapshot.SystemLog = []string{"lookup " + current}
+	in.Snapshot.Subject.SourceURL = "https://example.org/song/" + legacy
+	in.Snapshot.Subject.ArtworkURL = "https://" + current + ".example.org/art"
+	in.Snapshot.Story.Sources[0].URL = "https://example.org/song?id=42&v=" + current
+	if status, _ := feedbackPost(h, in); status != http.StatusOK {
+		t.Fatalf("feedback returned %d", status)
+	}
+	records := newFeedbackStore(h.relay.dataDir)
+	if records.loadErr != nil || len(records.cases) != 1 {
+		t.Fatal("expected one saved case")
+	}
+	c := records.cases[0]
+	if c.Reports[0].Note != "查歌时[已隐去]，另一次是[已隐去]" ||
+		c.Snapshot.SystemLog[0] != "lookup [已隐去]" ||
+		c.Snapshot.Subject.SourceURL != "" || c.Snapshot.Subject.ArtworkURL != "" ||
+		c.Snapshot.Story.Sources[0].URL != "https://example.org/song?id=42" {
+		t.Fatal("saved feedback did not redact installation credentials or preserve the safe song identifier")
+	}
+}
 func TestFeedbackStorageFailureNeverAcknowledgesOrOverwrites(t *testing.T) {
 	h := setup(t)
 	in := feedbackFixture()
@@ -249,5 +275,70 @@ func TestFeedbackRetentionAndRateLimit(t *testing.T) {
 	in.ID = "99999999-9999-4999-8999-999999999999"
 	if status, _ := feedbackPost(h, in); status != 429 {
 		t.Fatal("installation limit")
+	}
+}
+
+// 0.5.45: a report carries what the lookup searched and read, and it survives a reload.
+func TestFeedbackKeepsSearchTrace(t *testing.T) {
+	h := setup(t)
+	in := feedbackFixture()
+	in.Snapshot.Trace = &FeedbackTrace{Queries: []string{"Love Talkin' 山下達郎 インタビュー"}, FetchedURLs: []string{"https://example.org/a?api_key=secret"},
+		SelectedSourceURLs: []string{"https://example.org/b"}, StoryOutcome: "present", RelationRejections: map[string]int{"noQuote": 2}}
+	if status, out := feedbackPost(h, in); status != 200 || out["received"] != true {
+		t.Fatalf("receive %d %v", status, out)
+	}
+	reload := newFeedbackStore(h.relay.dataDir)
+	got := reload.cases[0].Snapshot.Trace
+	if got == nil || len(got.Queries) != 1 || got.RelationRejections["noQuote"] != 2 || strings.Contains(got.FetchedURLs[0], "secret") {
+		t.Fatalf("trace not kept or not cleaned: %+v", got)
+	}
+	if reload.cases[0].Snapshot.Story == nil || reload.cases[0].Snapshot.Story.Body == "" {
+		t.Fatal("story text dropped")
+	}
+}
+
+// 0.5.45 anonymous usage: accepted, stored per day under a hashed installation, and the
+// retention report counts the funnel and who went quiet.
+func TestUsageEventsAndRetention(t *testing.T) {
+	h := setup(t)
+	now := time.Now()
+	three := now.AddDate(0, 0, -5)
+	post := func(id string, at time.Time, names ...string) int {
+		events := []map[string]any{}
+		for _, n := range names {
+			events = append(events, map[string]any{"name": n, "at": at.UTC().Format(time.RFC3339), "props": map[string]string{"result": "story"}})
+		}
+		status, _, _ := h.post(h.api, "/v1/events", "", map[string]string{"Content-Type": "application/json"},
+			map[string]any{"schemaVersion": 1, "installationID": id, "version": "0.5.45", "build": "65", "events": events})
+		return status
+	}
+	if post("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", three, "open", "lookup_done", "story_read", "work_open") != 200 {
+		t.Fatal("events rejected")
+	}
+	if post("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", three.AddDate(0, 0, 1), "open") != 200 {
+		t.Fatal("second day rejected")
+	}
+	if post("bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb", now, "open") != 200 {
+		t.Fatal("other install rejected")
+	}
+	if post("bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb", now, "song_title_leak") != 400 {
+		t.Fatal("unknown event accepted")
+	}
+	report, err := h.relay.retention(now)
+	if err != nil || report.Installs != 2 {
+		t.Fatalf("installs %+v %v", report, err)
+	}
+	if report.Funnel[4]["installs"].(int) != 1 || report.Funnel[1]["installs"].(int) != 1 {
+		t.Fatalf("funnel %+v", report.Funnel)
+	}
+	if len(report.Churned) != 1 || report.Churned[0].Lookups != 1 {
+		t.Fatalf("churned %+v", report.Churned)
+	}
+	files, _ := os.ReadDir(filepath.Join(h.relay.dataDir, "events"))
+	for _, f := range files {
+		data, _ := os.ReadFile(filepath.Join(h.relay.dataDir, "events", f.Name()))
+		if strings.Contains(string(data), "aaaaaaaa-aaaa") {
+			t.Fatal("raw installation id stored")
+		}
 	}
 }

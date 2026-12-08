@@ -9,7 +9,10 @@ final class LookupActivityController {
     private var updateTask: Task<Void, Never>?
 
     func reconcile(_ records: [UUID: LookupTaskReceipt]) async {
-        for activity in Activity<LookupActivityAttributes>.activities {
+        // 0.5.51: a lookup opened from the Action Button may have started 番外's own (R3) activity before
+        // this launch-time sweep runs; that one is live, not an orphan.
+        let live = Set(DiscoveryIsland.shared.activities.values)
+        for activity in Activity<LookupActivityAttributes>.activities where !live.contains(activity.id) {
             guard let id = UUID(uuidString: activity.attributes.jobID), let record = records[id] else {
                 await activity.end(dismissalPolicy: .immediate)
                 continue

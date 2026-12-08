@@ -6,14 +6,17 @@ enum RecordingVersion {
     static func isFirstTake(_ title: String) -> Bool {
         title.range(of: #"(?i)(?:^|[\s\-–—/／(（\[【])(?:from\s+)?the\s+f(?:i|1)rst\s+take(?:$|[\s)）\]】])"#, options: .regularExpression) != nil
     }
-    static func split(_ title: String) -> (title: String, version: String)? {
+    /// Compiled once: `split` runs for every catalog title a version lookup compares, on the main
+    /// thread (0.5.45 crash 11-30 18:10: building these per call starved a background snapshot).
+    nonisolated(unsafe) private static let splitPatterns: [NSRegularExpression] = {
         let mastering = #"(?i)(?:\d{4}\s*)?(?:lacquer\s+master\s+sound|mastering|remaster(?:ed)?|ラッカーマスターサウンド|リマスター)(?:\s+\d{4})?"#
-        let patterns = [#"\s*[-–—/／]\s*("# + firstTake + #")\s*$"#,
-                        #"\s*[(（\[【]\s*("# + firstTake + #")\s*[)）\]】]\s*$"#,
-                        #"\s*[(（\[【]\s*("# + mastering + #")\s*[)）\]】]\s*$"#]
-        for pattern in patterns {
-            guard let regex = try? NSRegularExpression(pattern: pattern),
-                  let match = regex.firstMatch(in: title, range: NSRange(title.startIndex..., in: title)),
+        return [#"\s*[-–—/／]\s*("# + firstTake + #")\s*$"#,
+                #"\s*[(（\[【]\s*("# + firstTake + #")\s*[)）\]】]\s*$"#,
+                #"\s*[(（\[【]\s*("# + mastering + #")\s*[)）\]】]\s*$"#].map { try! NSRegularExpression(pattern: $0) }
+    }()
+    static func split(_ title: String) -> (title: String, version: String)? {
+        for regex in splitPatterns {
+            guard let match = regex.firstMatch(in: title, range: NSRange(title.startIndex..., in: title)),
                   let range = Range(match.range, in: title), let mark = Range(match.range(at: 1), in: title) else { continue }
             let bare = title[..<range.lowerBound].trimmingCharacters(in: .whitespacesAndNewlines)
             if !bare.isEmpty { return (bare, String(title[mark])) }

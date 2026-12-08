@@ -19,14 +19,16 @@ enum ReviewedRelations {
     ]
 
     @MainActor static func contains(_ edge: RelationEdge, catalog: CatalogStore) -> Bool {
-        entries.contains {
+        guard PresetContent.enabled else { return false }
+        return entries.contains {
             catalog.canonicalID(for: edge.from) == catalog.canonicalID(for: SeedLibraryBridge.workID($0.from))
                 && catalog.canonicalID(for: edge.to) == catalog.canonicalID(for: SeedLibraryBridge.workID($0.to))
                 && edge.predicate == $0.predicate && edge.source.url == $0.source.url
         }
     }
     static var browsingEdges: [SeedGraph.Relation] {
-        entries.flatMap { [
+        guard PresetContent.enabled else { return [] }
+        return entries.flatMap { [
             .init(from: $0.from, to: $0.to, label: $0.label),
             .init(from: $0.to, to: $0.from, label: $0.inverse)
         ] }

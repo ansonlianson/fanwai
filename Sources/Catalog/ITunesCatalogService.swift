@@ -122,7 +122,7 @@ actor ITunesCatalogTransport {
                     do {
                         try Task.checkCancellation()
                         let queued=Date()
-                        try await limiter.charge()
+                        try await limiter.charge(url)
                         var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 18)
                         request.setValue("application/json", forHTTPHeaderField: "Accept")
                         let started=Date()
@@ -174,11 +174,36 @@ actor ITunesCatalogTransport {
 
 actor ITunesRequestLimiter {
     static let shared = ITunesRequestLimiter()
+    static let perMinute = 18
+    /// Measured 12-02: once /search refused (403/429) it kept refusing for more than six minutes,
+    /// while /lookup still answered. Each kind of request is held back on its own.
+    static let refusal: TimeInterval = 600
     private var requests: [Date] = []
-    func charge() throws {
+    private var blockedUntil: [String: Date] = [:]
+    static func kind(_ url: URL?) -> String { url?.path == "/lookup" ? "/lookup" : "/search" }
+    func charge(_ url: URL? = nil) throws {
         let now = Date()
         requests.removeAll { now.timeIntervalSince($0) >= 60 }
-        guard requests.count < 18 else { throw CatalogError.throttled }
+        guard now >= blockedUntil[Self.kind(url), default: .distantPast], requests.count < Self.perMinute else { throw CatalogError.throttled }
         requests.append(now)
     }
+    /// Covers and other work nobody is waiting on queue for a slot instead of failing, and leave
+    /// `reserve` of the minute to what the reader is waiting on (search, versions). Going over
+    /// Apple's limit costs every later cover too (anson 12-02: a page of fallback sleeves after
+    /// the first two covers).
+    func waitForSlot(_ url: URL? = nil, reserve: Int = 4, patience: TimeInterval = 20) async -> Bool {
+        let deadline = Date().addingTimeInterval(patience)
+        while !Task.isCancelled {
+            let now = Date()
+            requests.removeAll { now.timeIntervalSince($0) >= 60 }
+            let blocked = blockedUntil[Self.kind(url), default: .distantPast]
+            if now >= blocked, requests.count < Self.perMinute - reserve { requests.append(now); return true }
+            let free = max(blocked, requests.first.map { $0.addingTimeInterval(60) } ?? now)
+            guard free < deadline else { return false }
+            try? await Task.sleep(for: .seconds(max(0.2, free.timeIntervalSince(now))))
+        }
+        return false
+    }
+    /// Apple answered 403 or 429.
+    func refused(_ url: URL? = nil, now: Date = Date()) { blockedUntil[Self.kind(url)] = now.addingTimeInterval(Self.refusal) }
 }

@@ -16,14 +16,14 @@ import (
 
 // The `fanwai` command on the server: it talks to the running relay on 127.0.0.1.
 //
-//	fanwai new <名字> [次数=10] [个数=1]    发体验码
-//	fanwai grant <体验码或名字> <加几次>     给一个码加次数（负数是减）
-//	fanwai disable|enable <体验码或名字>     停用 / 恢复一个码
-//	fanwai list                              所有码和用量
+//	fanwai devpass <备注>                    发一张开发者通行证（免上限，只显示这一次）
+//	fanwai disable|enable <使用编号>         暂停 / 恢复一个安装
+//	fanwai list                              所有安装：编号、类型、近 7 天花费、最近使用
 //	fanwai stats                             总花费、每天的次数
-//	fanwai off | on                          关 / 开整个免费体验
-//	fanwai cap <每天次数> [每天上限元]       每日总额度
+//	fanwai off | on                          关 / 开整个官方服务
+//	fanwai cap <每天次数> [每天上限元]       旧码每日总首数、每个编号每日金额
 //	fanwai log [YYYY-MM-DD]                  当天每首歌：花费、有没有查到故事
+//	fanwai forget <邮箱>                     按对方要求删掉一条测试申请
 func cli(args []string) int {
 	admin := "http://" + env("FANWAI_ADMIN", "127.0.0.1:8788")
 	call := func(path string, body any) ([]byte, int) {
@@ -45,56 +45,87 @@ func cli(args []string) int {
 		}
 		return fallback
 	}
-	printPass := func(p Pass) {
-		state := ""
-		if p.Disabled {
-			state = "  已停用"
-		}
-		last := "未用过"
-		if !p.LastUsed.IsZero() {
-			last = p.LastUsed.In(beijing).Format("01-02 15:04")
-		}
-		fmt.Printf("%s  %-14s %3d/%-3d  ¥%.2f  设备 %d  %s%s\n", p.Code, p.Label, p.Used, p.Total, p.CostCNY, len(p.Devices), last, state)
+	if len(args) == 0 {
+		args = []string{"help"}
 	}
 	switch args[0] {
-	case "new":
+	case "devpass":
 		if len(args) < 2 {
-			fmt.Println("fanwai new <名字> [次数=10] [个数=1]")
+			fmt.Println("fanwai devpass <备注>")
 			return 2
 		}
-		out, status := call("/admin/new", map[string]any{"label": args[1], "total": num(2, 10), "count": num(3, 1)})
-		var made []Pass
-		if status != 200 || json.Unmarshal(out, &made) != nil {
+		out, status := call("/admin/devpass", map[string]any{"note": strings.Join(args[1:], " ")})
+		var made struct {
+			Token   string `json:"token"`
+			UsageID string `json:"usageID"`
+		}
+		if status != 200 || json.Unmarshal(out, &made) != nil || made.Token == "" {
 			fmt.Println(string(out))
 			return 1
 		}
-		for _, p := range made {
-			printPass(p)
-		}
-	case "grant", "disable", "enable":
+		fmt.Printf("开发者通行证 %s（免上限）。下面这串只显示这一次：\n%s\n作废：fanwai disable %s\n", made.UsageID, made.Token, made.UsageID)
+	case "forget":
 		if len(args) < 2 {
-			fmt.Println("fanwai grant <体验码或名字> <加几次>")
+			fmt.Println("fanwai forget <邮箱>")
 			return 2
 		}
-		body := map[string]any{"code": args[1]}
-		if args[0] == "grant" {
-			body["add"] = num(2, 0)
-		} else {
-			body["disabled"] = args[0] == "disable"
-		}
-		out, status := call("/admin/grant", body)
-		var p Pass
-		if status != 200 || json.Unmarshal(out, &p) != nil {
-			fmt.Println("没有这个体验码，或者这个名字不止一个码")
+		out, status := call("/admin/waitlist-delete", map[string]any{"email": args[1]})
+		if status != 200 {
+			fmt.Println(strings.TrimSpace(string(out)))
 			return 1
 		}
-		printPass(p)
+		fmt.Println("已删除 " + args[1] + " 的测试申请")
+	case "disable", "enable":
+		if len(args) < 2 {
+			fmt.Println("fanwai " + args[0] + " <使用编号>")
+			return 2
+		}
+		out, status := call("/admin/installation-update", map[string]any{"id": strings.ToUpper(strings.TrimSpace(args[1])), "disabled": args[0] == "disable"})
+		if status != 200 {
+			fmt.Println("没有这个使用编号：", strings.TrimSpace(string(out)))
+			return 1
+		}
+		fmt.Println(map[string]string{"disable": "已暂停 ", "enable": "已恢复 "}[args[0]] + strings.ToUpper(args[1]))
 	case "list":
-		out, _ := call("/admin/list", nil)
-		var list []Pass
-		_ = json.Unmarshal(out, &list)
+		out, status := call("/admin/installations", nil)
+		var list []struct {
+			ID       string               `json:"id"`
+			Note     string               `json:"note"`
+			Kind     string               `json:"kind"`
+			Exempt   bool                 `json:"exempt"`
+			Disabled bool                 `json:"disabled"`
+			LastUsed time.Time            `json:"lastUsed"`
+			Build    string               `json:"build"`
+			Usage    map[string]*UsageDay `json:"usage"`
+		}
+		if status != 200 || json.Unmarshal(out, &list) != nil {
+			fmt.Println(string(out))
+			return 1
+		}
+		week := map[string]bool{}
+		for i := 0; i < 7; i++ {
+			week[time.Now().In(beijing).AddDate(0, 0, -i).Format("2006-01-02")] = true
+		}
+		kinds := map[string]string{"dev": "开发", "legacy": "旧版", "attest": "新版"}
 		for _, p := range list {
-			printPass(p)
+			cost := 0.0
+			for day, u := range p.Usage {
+				if week[day] {
+					cost += u.CostCNY
+				}
+			}
+			last := "未用过"
+			if !p.LastUsed.IsZero() && p.LastUsed.Year() > 1 {
+				last = p.LastUsed.In(beijing).Format("01-02 15:04")
+			}
+			flags := ""
+			if p.Exempt {
+				flags += "  免上限"
+			}
+			if p.Disabled {
+				flags += "  已暂停"
+			}
+			fmt.Printf("%s  %-4s 近7天 ¥%6.2f  %s  %-10s %s%s\n", p.ID, kinds[p.Kind], cost, last, p.Build, p.Note, flags)
 		}
 	case "stats":
 		out, _ := call("/admin/stats", nil)
@@ -118,8 +149,8 @@ func cli(args []string) int {
 		} else if s.Paused != "" {
 			state = "暂停中（" + s.Paused + "）"
 		}
-		fmt.Printf("免费体验：%s    每日上限 %d 首 / ¥%.0f\n", state, s.DailySongs, s.DailyCostCNY)
-		fmt.Printf("体验码 %d 个，已用 %d / 发出 %d 首，估算花费 ¥%.2f\n", s.Passes, s.SongsUsed, s.SongsGranted, s.CostCNY)
+		fmt.Printf("官方服务：%s    每个编号每日 ¥%.0f，旧版体验码每日 %d 首\n", state, s.DailyCostCNY, s.DailySongs)
+		fmt.Printf("记录 %d 条，旧版体验码已用 %d / 发出 %d 首，累计估算花费 ¥%.2f\n", s.Passes, s.SongsUsed, s.SongsGranted, s.CostCNY)
 		days := make([]string, 0, len(s.Days))
 		for d := range s.Days {
 			days = append(days, d)
@@ -135,7 +166,7 @@ func cli(args []string) int {
 			fmt.Println(string(out))
 			return 1
 		}
-		fmt.Println("免费体验已" + map[string]string{"on": "打开", "off": "关闭"}[args[0]])
+		fmt.Println("官方服务已" + map[string]string{"on": "打开", "off": "关闭"}[args[0]])
 	case "cap":
 		body := map[string]any{}
 		if len(args) > 1 {
@@ -149,7 +180,7 @@ func cli(args []string) int {
 		out, _ := call("/admin/config", body)
 		var c Config
 		_ = json.Unmarshal(out, &c)
-		fmt.Printf("每日上限 %d 首 / ¥%.0f\n", c.DailySongs, c.DailyCostCNY)
+		fmt.Printf("旧版每日 %d 首，每个编号每日 ¥%.0f\n", c.DailySongs, c.DailyCostCNY)
 	case "log":
 		day := today()
 		if len(args) > 1 {
@@ -157,7 +188,7 @@ func cli(args []string) int {
 		}
 		return printLog(filepath.Join(env("FANWAI_DATA", "/var/lib/fanwai"), "log", day+".jsonl"))
 	default:
-		fmt.Println("fanwai new|grant|disable|enable|list|stats|off|on|cap|log")
+		fmt.Println("fanwai devpass|disable|enable|list|stats|off|on|cap|log|forget")
 		return 2
 	}
 	return 0

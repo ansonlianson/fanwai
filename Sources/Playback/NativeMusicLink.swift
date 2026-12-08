@@ -3,6 +3,13 @@ import Foundation
 /// Native routes observed in each provider's own song-sharing page.
 /// The canonical HTTPS identity remains the fallback and the stored destination.
 enum NativeMusicLink {
+    /// The platform's app on its own, for a copied name to be pasted into its search.
+    static func appRoot(_ platform: PlaybackPlatform) -> URL {
+        URL(string: platform == .qq ? "qqmusic://" : platform == .netease ? "orpheus://" : "music://")!
+    }
+    static func isAppRoot(_ url: URL) -> Bool {
+        ["qqmusic", "orpheus", "music"].contains(url.scheme ?? "") && (url.host ?? "").isEmpty && url.path.isEmpty
+    }
     static func url(for canonical: URL, platform: PlaybackPlatform) -> URL? {
         guard let link = PlatformSongLink.parse(canonical), link.platform == platform else { return nil }
         switch platform {

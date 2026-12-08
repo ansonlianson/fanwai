@@ -49,24 +49,12 @@ struct LookupControl: ControlWidget {
     }
 }
 
+/// R3 (anson 12-01). One look for every lookup 番外 starts itself; the stop control lives in the app.
 struct LookupLiveActivity: Widget {
     var body: some WidgetConfiguration {
         ActivityConfiguration(for: LookupActivityAttributes.self) { context in
             group(context) {
-                if context.state.state == "running" || context.state.state == "saved" {
-                    PianwaiLockScreenView(style: "B", title: context.attributes.trackTitle,
-                        artist: context.attributes.artist, album: context.attributes.album,
-                        phase: context.state.phase, phaseStartedAt: context.state.phaseStartedAt)
-                } else {
-                    HStack(spacing: 12) {
-                        OriginalVinylMark(size: 42)
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text(context.state.state == "failed" ? "没连上资料" : "查到一半停了").font(.headline)
-                            Text("打开番外查看").font(.subheadline).foregroundStyle(.secondary)
-                        }
-                        Spacer()
-                    }.padding(14)
-                }
+                R3LockScreen(title: context.attributes.trackTitle, state: context.state)
             }
             .widgetURL(taskURL(context))
             .activityBackgroundTint(WWDCIslandPalette.lockBackground)
@@ -74,35 +62,34 @@ struct LookupLiveActivity: Widget {
         } dynamicIsland: { context in
             DynamicIsland {
                 DynamicIslandExpandedRegion(.leading) {
-                    TopPhaseIndicator(phase: context.state.phase, showMiniVinyl: true)
-                        .padding(.leading, 8).frame(height: 26, alignment: .leading)
+                    group(context) { R3Cover(state: context.state, size: 52) }
+                        .padding(.leading, 4).padding(.top, 2)
+                }
+                DynamicIslandExpandedRegion(.center) {
+                    R3ExpandedCenter(title: context.attributes.trackTitle, state: context.state)
+                        .padding(.top, 2)
                 }
                 DynamicIslandExpandedRegion(.trailing) {
-                    TopTrailingControl(phase: context.state.phase, pillOnComplete: true)
-                        .environment(\.lookupTaskID, context.attributes.jobID)
-                        .padding(.trailing, 8).frame(height: 26, alignment: .trailing)
+                    R3Clock(state: context.state, size: 17, width: 52).padding(.trailing, 6).padding(.top, 2)
                 }
                 DynamicIslandExpandedRegion(.bottom) {
-                    group(context) {
-                        DirectionBBottomView(title: context.attributes.trackTitle, artist: context.attributes.artist,
-                            album: context.attributes.album, phase: context.state.phase,
-                            phaseStartedAt: context.state.phaseStartedAt)
-                    }
+                    R3ExpandedBottom(state: context.state)
                 }
             } compactLeading: {
-                OriginalVinylMark(size: 22)
+                R3Record(turns: context.state.turns ?? 0, size: 24)
             } compactTrailing: {
-                CompactPhaseRing(phase: context.state.phase, size: 22)
+                R3Clock(state: context.state, size: 15, width: 42)
             } minimal: {
-                MinimalVinylHalo(phase: context.state.phase, size: 23)
+                R3Minimal(state: context.state)
             }
             .widgetURL(taskURL(context))
-            .keylineTint(context.state.phase >= 3 ? WWDCIslandPalette.brass : WWDCIslandPalette.cobalt)
+            .keylineTint(context.state.isDone ? R3Palette.brass : R3Palette.cobalt)
         }
     }
     private func taskURL(_ context: ActivityViewContext<LookupActivityAttributes>) -> URL? {
-        guard let id = UUID(uuidString: context.attributes.jobID) else { return nil }
-        return URL(string: "fanwai://task/" + id.uuidString)
+        if let id = UUID(uuidString: context.attributes.jobID) { return URL(string: "fanwai://task/" + id.uuidString) }
+        // A lookup started in 番外 belongs to the page the reader left: opening 番外 is enough.
+        return URL(string: "fanwai://task/app")
     }
     private func group<Content: View>(_ context: ActivityViewContext<LookupActivityAttributes>, @ViewBuilder content: () -> Content) -> some View {
         content().environment(\.lookupTaskID, context.attributes.jobID)

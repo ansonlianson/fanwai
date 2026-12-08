@@ -7,13 +7,22 @@ struct PullOutStorySnapshot {
     let scope: String?
     let subject: String?
     let allowsRoot: Bool
-    var key: String { story.id + "|" + story.body }
+    var readingWork: ShareWork? = nil
+    var key: String { (readingWork?.id ?? story.entityID) + "|" + story.id + "|" + story.body }
 }
 
 /// Reading state survives navigation; it never controls playback or research.
 @MainActor @Observable final class PullOutReader {
     enum Phase: String { case rest, tracking, expanded, collapsing }
-    var phase = Phase.rest { didSet { updateReadingState() } }
+    var phase = Phase.rest {
+        didSet {
+            updateReadingState()
+            // Anonymous counts: the reader pulled the article open on a page with a story.
+            if phase == .expanded, oldValue != .expanded, let story = shown {
+                UsageStats.shared.storyRead(story.key, ["scope": story.scope == nil ? "song" : "wider"])
+            }
+        }
+    }
     var offset: CGFloat = 0 { didSet { updateReadingState() } }
     var cabinet: CGFloat = 0
     var travel: CGFloat = 165 { didSet { updateReadingState() } }
@@ -21,11 +30,15 @@ struct PullOutStorySnapshot {
     var scrollOffset: CGFloat = 0
     var canExpand = false
     var pinned: PullOutStorySnapshot?
+    /// The story this page is showing right now, exactly as drawn. Feedback captures it from here
+    /// (0.5.45: all 13 reports up to 11-30 arrived without the story text).
+    @ObservationIgnored var shown: PullOutStorySnapshot?
     var hasUpdate = false
     var openRequest = 0
     var closeRequest = 0
     var feedback = 0
     @ObservationIgnored var afterClose: (() -> Void)?
+    @ObservationIgnored var openingMeasure: PerfAction?
     @ObservationIgnored var dragOrigin: CGFloat?
     @ObservationIgnored var samples: [(time: TimeInterval, y: CGFloat)] = []
     @ObservationIgnored var generation = 0
@@ -89,7 +102,12 @@ struct PullOutStorySnapshot {
 
 /// Keep per-frame transforms outside the article's content builder. Passing an
 /// already-built value means motion doesn't rebuild links or TextKit content.
+extension EnvironmentValues {
+    @Entry var shopReadingWall = false
+}
+
 struct PullOutArticleSurface<Content: View>: View {
+    @Environment(\.shopReadingWall) private var shopReadingWall
     let reader: PullOutReader
     let origin: CGFloat
     let width: CGFloat
@@ -100,8 +118,9 @@ struct PullOutArticleSurface<Content: View>: View {
     }
     var body: some View {
         content.background {
-            LinearGradient(colors: [Color(red: 0.024, green: 0.008, blue: 0), Color(red: 0.071, green: 0.043, blue: 0.012)], startPoint: .top, endPoint: .bottom)
+            LinearGradient(colors: [Color(red: 0.024, green: 0.008, blue: 0), ShopWorld.veilColor], startPoint: .top, endPoint: .bottom)
                 .overlay(alignment: .top) { Color.white.opacity(0.06 * reader.progress).frame(height: 0.5) }
+                .opacity(shopReadingWall ? reader.progress : 1)
         }
         .frame(width: width, height: height, alignment: .top).clipped()
         .modifier(PullOutArticlePosition(offset: reader.offset, origin: origin, reader: reader, generation: reader.generation))
@@ -231,13 +250,15 @@ struct PullOutToolbarAction: View {
     var body: some View {
         let reading = reader.isReading
         Button { if reading { reader.requestClose() } else { onGraph() } } label: {
-            Image(systemName: reading ? "chevron.down" : "point.3.connected.trianglepath.dotted")
-                .contentTransition(.symbolEffect(.replace.downUp))
+            ZStack {
+                if reading { Image(systemName: "chevron.down").transition(.opacity.combined(with: .scale(scale: 0.8))) }
+                else { TrailMark(size: 19).transition(.opacity.combined(with: .scale(scale: 0.8))) }
+            }
                 .frame(width: 28, height: 28)
                 .animation(reduceMotion ? nil : .snappy(duration: 0.28), value: reading)
         }
         .disabled(!reading && !hasGraph)
-        .accessibilityLabel(reading ? "收起故事" : "关系图")
+        .accessibilityLabel(reading ? "收起故事" : RelationBookletView.name)
         .accessibilityIdentifier(reading ? "story-collapse" : "now-graph")
     }
 }
@@ -246,22 +267,13 @@ struct PullOutMore: View {
     let reader: PullOutReader
     let width: CGFloat
     let y: CGFloat
-    @ScaledMetric(relativeTo: .body) private var bodySize: CGFloat = 16
     var body: some View {
         if reader.canExpand {
-            let size = min(22, max(14, bodySize - 1)), row = max(25, size * 1.5625)
-            Text("更多").font(.system(size: size, weight: .semibold))
-                .foregroundStyle(Color(red: 0.86, green: 0.80, blue: 0.65)).fixedSize()
-                .padding(.leading, 52).frame(height: row + 8)
-                .background {
-                    HStack(spacing: 0) {
-                        LinearGradient(colors: [.clear, Color(red: 0.071, green: 0.043, blue: 0.012)], startPoint: .leading, endPoint: .trailing).frame(width: 52)
-                        Color(red: 0.071, green: 0.043, blue: 0.012)
-                    }
-                }
-                .mask(LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .white, location: 4 / (row + 8)),
-                    .init(color: .white, location: (row + 4) / (row + 8)), .init(color: .clear, location: 1)], startPoint: .top, endPoint: .bottom))
-                .frame(width: width - 52, alignment: .trailing)
+            // 0.5.54 (anson 12-02): no「更多」text; the crate's shadow over the remaining story and a
+            // quiet pull-hint bar cue the swipe up.
+            Capsule()
+                .fill(Color(red: 0.92, green: 0.86, blue: 0.77).opacity(0.24))
+                .frame(width: 30, height: 3)
                 .opacity(1 - min(1, max(reader.progress, reader.cabinet) / 0.2))
                 .position(x: width / 2, y: y - reader.offset)
                 .allowsHitTesting(false).accessibilityHidden(true)
@@ -275,19 +287,25 @@ struct PullOutFade: View {
     let height: CGFloat
     let top: CGFloat
     let bottom: CGFloat
+    let reachesCabinet: Bool
     let reduceMotion: Bool
     var body: some View {
         if reader.canExpand {
             VStack(spacing: 0) {
-            LinearGradient(stops: [.init(color: .clear, location: 0),
-                .init(color: Color(red: 0.071, green: 0.043, blue: 0.012).opacity(0.55), location: 0.45),
-                .init(color: Color(red: 0.071, green: 0.043, blue: 0.012).opacity(0.93), location: 0.76),
-                .init(color: Color(red: 0.071, green: 0.043, blue: 0.012), location: 1)], startPoint: .top, endPoint: .bottom)
+            LinearGradient(stops: reachesCabinet ? [.init(color: .clear, location: 0),
+                .init(color: ShopWorld.veilColor.opacity(0.32), location: 0.35),
+                .init(color: ShopWorld.veilColor.opacity(0.72), location: 0.68),
+                .init(color: ShopWorld.veilColor.opacity(0.94), location: 0.90),
+                .init(color: ShopWorld.veilColor, location: 1)] : [
+                .init(color: .clear, location: 0),
+                .init(color: ShopWorld.veilColor.opacity(0.55), location: 0.45),
+                .init(color: ShopWorld.veilColor.opacity(0.93), location: 0.76),
+                .init(color: ShopWorld.veilColor, location: 1)], startPoint: .top, endPoint: .bottom)
                 .frame(height: max(1, bottom - top))
                 // The cabinet has transparent gaps above the dividers. Keep
                 // the remaining article hidden there instead of revealing a
                 // bright line of text below the end of the gradient.
-                Color(red: 0.071, green: 0.043, blue: 0.012).frame(height: max(0, height - bottom))
+                ShopWorld.veilColor.frame(height: max(0, height - bottom))
             }.frame(width: width).offset(y: top)
                 .modifier(PullOutSceneMotion(progress: reader.cabinet, layer: .fade,
                     travel: reader.travel, cabinetExit: 0, reduceMotion: reduceMotion))

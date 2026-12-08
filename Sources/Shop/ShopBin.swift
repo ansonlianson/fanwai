@@ -1,3 +1,5 @@
+import CoreImage
+import CoreImage.CIFilterBuiltins
 import SwiftUI
 import UIKit
 
@@ -191,7 +193,7 @@ struct ShopBinTile: View {
                     }
                 } else {
                     ShopCover(artwork: entry.artwork, title: entry.coverTitle, placeholder: entry.placeholder || entry.title == nil,
-                              workID: entry.title == nil ? nil : WorkID(rawValue: entry.id))
+                              workID: entry.title == nil ? nil : WorkID(rawValue: entry.id), tile: entry.kind)
                 }
             }
             ShopLayerImage(image: ShopPlates.shared.image(folder, item.file), frame: item.frame.rect, k: k)
@@ -212,9 +214,14 @@ struct ShopSprite: View {
     let title: String
     let height: CGFloat
     var workID: WorkID? = nil
+    /// Pre-composite cover + perspective transform + case shell into a single flat UIImage
+    /// (used by RelationMap nodes to eliminate per-node GeometryReader and projectionEffect work).
+    var cached: Bool = false
+    /// What the stand-in cover prints when there is no picture (0.5.51 covers v4); derived from the work if nil.
+    var face: PrintedFace? = nil
 
-    private struct Source { let folder: String; let file: String; let frame: CGRect; let quad: [CGPoint]; let crop: CGRect }
-    private static func source(_ kind: String) -> Source? {
+    struct Source: Sendable { let folder: String; let file: String; let frame: CGRect; let quad: [CGPoint]; let crop: CGRect }
+    static func source(_ kind: String) -> Source? {
         let plates = ShopPlates.shared
         if kind == "lp", let m = plates.main("lp"), let s = m.slots["hero"], let q = s.quadPoints, let o = s.over, let f = s.frame {
             return Source(folder: "lp", file: o, frame: f.rect, quad: q, crop: bbox(q).inset(left: 10, top: 12, right: 10, bottom: 6))
@@ -244,18 +251,228 @@ struct ShopSprite: View {
 
     var body: some View {
         if let s = Self.source(kind) {
-            let k = height / s.crop.height
-            let o = s.crop.origin
-            ZStack(alignment: .topLeading) {
-                ShopOnQuad(quad: s.quad.map { CGPoint(x: ($0.x - o.x) * k, y: ($0.y - o.y) * k) }) { _ in
-                    ShopCover(artwork: artwork, title: title, workID: workID)
-                }
-                ShopLayerImage(image: ShopPlates.shared.image(s.folder, s.file), frame: s.frame, k: k, origin: o)
+            // A series without a picture becomes a box set, which only the composited sprite can draw.
+            if cached || face?.kind == .tv {
+                CachedShopSprite(kind: kind, artwork: artwork, title: title, height: height, workID: workID, face: face, source: s)
+            } else {
+                liveBody(s, onImageReady: nil, onPrintedReady: nil)
             }
-            .frame(width: s.crop.width * k, height: height, alignment: .topLeading)
-            .clipped()
-            .accessibilityHidden(true)
         }
+    }
+
+    fileprivate func liveBody(_ s: Source, onImageReady: ((String, UIImage) -> Void)?, onPrintedReady: (() -> Void)?) -> some View {
+        let k = height / s.crop.height
+        let o = s.crop.origin
+        return ZStack(alignment: .topLeading) {
+            ShopOnQuad(quad: s.quad.map { CGPoint(x: ($0.x - o.x) * k, y: ($0.y - o.y) * k) }) { _ in
+                ShopCover(artwork: artwork, title: title, workID: workID, face: face,
+                          onImageReady: onImageReady, onPrintedReady: onPrintedReady)
+            }
+            ShopLayerImage(image: ShopPlates.shared.image(s.folder, s.file), frame: s.frame, k: k, origin: o)
+        }
+        .frame(width: s.crop.width * k, height: height, alignment: .topLeading)
+        .clipped()
+        .accessibilityHidden(true)
+    }
+}
+
+private struct CachedShopSprite: View {
+    let kind: String
+    let artwork: String?
+    let title: String
+    let height: CGFloat
+    let workID: WorkID?
+    let face: PrintedFace?
+    let source: ShopSprite.Source
+    @Environment(Library.self) private var library
+    @State private var store = WorkArtworkStore.shared
+    @State private var composited: UIImage?
+    @State private var compositedKey: String?
+
+    private var work: Work? {
+        workID.flatMap { library.catalog.works[library.catalog.canonicalID(for: $0)] }
+    }
+
+    var body: some View {
+        let bucket = ShopSpriteCache.pixelBucket(for: height)
+        let chosen = ShopCover.resolveArtwork(artwork: artwork, work: work, catalog: library.catalog, store: store)
+        let width = source.crop.width * (height / source.crop.height)
+        let printed = face ?? work.map { PrintedFace.of($0, title: title) } ?? PrintedFace(tile: kind, title: title)
+        let expectedKey = chosen.map { "img|\($0)|\(bucket)" } ?? "printed|\(printed.key)|\(bucket)"
+        // The body only reads finished sprites. Compositing (Core Image perspective warp + shell)
+        // runs off the main thread; until it lands the live layers show the same picture
+        // (0.5.45: a tap that opened 3–6 new nodes used to composite them all inside one frame).
+        let ready: UIImage? = {
+            if let chosen, let hit = ShopSpriteCache.shared.cached(kind: kind, coverKey: chosen, targetPixels: bucket) { return hit }
+            if chosen == nil, let hit = ShopSpriteCache.shared.cachedPrinted(kind: kind, face: printed, targetPixels: bucket) { return hit }
+            return compositedKey == expectedKey ? composited : nil
+        }()
+        if let ready {
+            Image(uiImage: ready)
+                .resizable()
+                .interpolation(.high)
+                .frame(width: width, height: height)
+                .accessibilityHidden(true)
+        } else {
+            ShopSprite(kind: kind, artwork: artwork, title: title, height: height, workID: workID, cached: false, face: printed)
+                .liveBody(source, onImageReady: { key, image in
+                    let wanted = "img|\(key)|\(bucket)"
+                    Task { @MainActor in
+                        guard let rendered = await ShopSpriteCache.shared.render(kind: kind, coverKey: key, cover: image, targetPixels: bucket) else { return }
+                        composited = rendered; compositedKey = wanted
+                    }
+                }, onPrintedReady: {
+                    guard chosen == nil else { return }
+                    let wanted = "printed|\(printed.key)|\(bucket)"
+                    Task { @MainActor in
+                        guard let rendered = await ShopSpriteCache.shared.renderPrinted(kind: kind, face: printed, targetPixels: bucket) else { return }
+                        // A box set replaces the Blu-ray outright; let it settle in rather than snap.
+                        withAnimation(printed.kind == .tv ? .easeOut(duration: 0.25) : nil) { composited = rendered; compositedKey = wanted }
+                    }
+                })
+                .task(id: expectedKey) {
+                    // Cover already decoded in memory: composite in the background straight away.
+                    guard let chosen, let memory = ShopSpriteCache.memoryCover(for: chosen) else { return }
+                    guard let rendered = await ShopSpriteCache.shared.render(kind: kind, coverKey: chosen, cover: memory, targetPixels: bucket) else { return }
+                    composited = rendered; compositedKey = expectedKey
+                }
+        }
+    }
+}
+
+/// Pre-composited flat sprite cache for RelationMap nodes.
+/// Combines perspective-warped cover art (or printed card) with the photographed case/sleeve overlay
+/// into a single decoded UIImage sized for sharp rendering up to 2.2x map zoom.
+@MainActor final class ShopSpriteCache {
+    static let shared = ShopSpriteCache()
+    private let cache: NSCache<NSString, UIImage> = {
+        let c = NSCache<NSString, UIImage>()
+        c.countLimit = 128
+        c.totalCostLimit = 28 * 1024 * 1024
+        return c
+    }()
+    private var inflight: [String: Task<UIImage?, Never>] = [:]
+
+    static func pixelBucket(for height: CGFloat) -> Int {
+        height > 105 ? 360 : 280
+    }
+
+    static func memoryCover(for source: String) -> UIImage? {
+        if let url = ArtworkLocation.remoteURL(URL(string: source)) {
+            return ArtworkImageCache.shared.image(url)
+        }
+        return ObservedArtwork.image(source)
+    }
+
+    func clear() { cache.removeAllObjects() }
+
+    func cached(kind: String, coverKey: String, targetPixels: Int) -> UIImage? {
+        cache.object(forKey: "\(kind)|img|\(coverKey)|\(targetPixels)" as NSString)
+    }
+    func cachedPrinted(kind: String, face: PrintedFace, targetPixels: Int) -> UIImage? {
+        cache.object(forKey: "\(kind)|printed|\(face.key)|\(targetPixels)" as NSString)
+    }
+
+    /// Composites off the main actor; concurrent requests for one key share a single job.
+    func render(kind: String, coverKey: String, cover: UIImage, targetPixels: Int) async -> UIImage? {
+        let key = "\(kind)|img|\(coverKey)|\(targetPixels)"
+        if let hit = cache.object(forKey: key as NSString) { return hit }
+        if let running = inflight[key] { return await running.value }
+        guard let source = ShopSprite.source(kind), source.quad.count == 4 else { return nil }
+        let shell = ShopPlates.shared.requiredImage(source.folder, source.file)
+        let job = Task.detached(priority: .userInitiated) {
+            SpriteCompositor.composite(source: source, cover: cover, shell: shell, targetPixels: targetPixels)
+        }
+        inflight[key] = job
+        let result = await job.value
+        inflight[key] = nil
+        if let result { cache.setObject(result, forKey: key as NSString, cost: Int(result.size.width * result.size.height) * 4) }
+        return result
+    }
+
+    func renderPrinted(kind: String, face: PrintedFace, targetPixels: Int) async -> UIImage? {
+        let key = "\(kind)|printed|\(face.key)|\(targetPixels)"
+        if let hit = cache.object(forKey: key as NSString) { return hit }
+        if let running = inflight[key] { return await running.value }
+        guard let source = ShopSprite.source(kind), source.quad.count == 4 else { return nil }
+        let scale = CGFloat(targetPixels) / max(1, source.crop.height)
+        // 0.5.51: a series has no picture → its own box set, in the Blu-ray's frame so nothing moves.
+        if face.kind == .tv, kind == "bd" {
+            let box = PrintedCoverArt.boxSet(face, size: CGSize(width: round(source.crop.width * scale), height: round(source.crop.height * scale)))
+            cache.setObject(box, forKey: key as NSString, cost: Int(box.size.width * box.size.height) * 4)
+            return box
+        }
+        let quadSize = ShopHomography.size(source.quad)
+        let cardSize = CGSize(width: max(24, round(quadSize.width * scale)), height: max(24, round(quadSize.height * scale)))
+        let card = PrintedCoverArt.face(face, size: cardSize)
+        let shell = ShopPlates.shared.requiredImage(source.folder, source.file)
+        let job = Task.detached(priority: .userInitiated) {
+            SpriteCompositor.composite(source: source, cover: card, shell: shell, targetPixels: targetPixels)
+        }
+        inflight[key] = job
+        let result = await job.value
+        inflight[key] = nil
+        if let result { cache.setObject(result, forKey: key as NSString, cost: Int(result.size.width * result.size.height) * 4) }
+        return result
+    }
+}
+
+/// Off-main sprite compositing. Core Image contexts are thread-safe; one is shared.
+enum SpriteCompositor {
+    nonisolated(unsafe) private static let ciContext = CIContext(options: [.useSoftwareRenderer: false])
+
+    nonisolated static func composite(source: ShopSprite.Source, cover: UIImage, shell: UIImage, targetPixels: Int) -> UIImage? {
+        guard source.quad.count == 4 else { return nil }
+        let scale = CGFloat(targetPixels) / max(1, source.crop.height)
+        let outW = max(1, round(source.crop.width * scale))
+        let outH = max(1, round(source.crop.height * scale))
+        let outSize = CGSize(width: outW, height: outH)
+        let quad = source.quad.map { CGPoint(x: ($0.x - source.crop.minX) * scale, y: ($0.y - source.crop.minY) * scale) }
+        let quadSize = ShopHomography.size(quad)
+        guard quadSize.width >= 1, quadSize.height >= 1 else { return nil }
+
+        // Normalize cover orientation and aspect-fill crop to quad aspect ratio.
+        let srcW = max(2, min(512, round(quadSize.width)))
+        let srcH = max(2, min(512, round(quadSize.height)))
+        let srcSize = CGSize(width: srcW, height: srcH)
+        let aspectFormat = UIGraphicsImageRendererFormat()
+        aspectFormat.scale = 1
+        aspectFormat.opaque = false
+        let fitted = UIGraphicsImageRenderer(size: srcSize, format: aspectFormat).image { _ in
+            let iw = max(1, cover.size.width), ih = max(1, cover.size.height)
+            let fill = max(srcW / iw, srcH / ih)
+            let dw = iw * fill, dh = ih * fill
+            cover.draw(in: CGRect(x: (srcW - dw) / 2, y: (srcH - dh) / 2, width: dw, height: dh))
+        }
+        guard let fittedCG = fitted.cgImage else { return nil }
+
+        let filter = CIFilter.perspectiveTransform()
+        filter.inputImage = CIImage(cgImage: fittedCG)
+        // Core Image uses bottom-left origin (y up); quad is [TL, TR, BR, BL] in UIKit top-left (y down).
+        filter.topLeft = CGPoint(x: quad[0].x, y: outH - quad[0].y)
+        filter.topRight = CGPoint(x: quad[1].x, y: outH - quad[1].y)
+        filter.bottomRight = CGPoint(x: quad[2].x, y: outH - quad[2].y)
+        filter.bottomLeft = CGPoint(x: quad[3].x, y: outH - quad[3].y)
+        guard let output = filter.outputImage,
+              let warpedCG = ciContext.createCGImage(output, from: CGRect(origin: .zero, size: outSize)) else {
+            return nil
+        }
+
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        format.opaque = false
+        let rendered = UIGraphicsImageRenderer(size: outSize, format: format).image { ctx in
+            ctx.cgContext.interpolationQuality = .high
+            UIImage(cgImage: warpedCG).draw(in: CGRect(origin: .zero, size: outSize))
+            let shellRect = CGRect(
+                x: (source.frame.minX - source.crop.minX) * scale,
+                y: (source.frame.minY - source.crop.minY) * scale,
+                width: source.frame.width * scale,
+                height: source.frame.height * scale
+            )
+            shell.draw(in: shellRect)
+        }
+        return rendered.preparingForDisplay() ?? rendered
     }
 }
 
@@ -273,6 +490,8 @@ struct ShopNoteAction: Identifiable {
     var role: ButtonRole? = nil
     let action: () -> Void
     var id: String { title }
+    /// The drawn 线索 mark instead of a system symbol.
+    static let trailMark = "asset:TrailMark"
 }
 
 struct ShopNoteHit: View {
@@ -283,7 +502,9 @@ struct ShopNoteHit: View {
     let rect: CGRect
     let namespace: Namespace.ID?
     @Binding var annotating: String?
-    let actions: [ShopNoteAction]
+    /// Built only when this note opens: deciding a tile's actions can look up playable versions,
+    /// which is too much to do for every tile on every redraw (0.5.45 crash 11-30 18:10).
+    let actions: () -> [ShopNoteAction]
     /// A work near the top of the screen gets its note below it; above, the note would sit under
     /// the title bar, out of sight (anson 11-20, 收藏 after scrolling).
     @State private var nearTop = false
@@ -310,13 +531,14 @@ struct ShopNoteHit: View {
                     }
                     LazyVGrid(columns: [GridItem(.flexible(), spacing: 8, alignment: .leading), GridItem(.flexible(), spacing: 8, alignment: .leading)],
                               alignment: .leading, spacing: 8) {
-                        ForEach(actions) { a in
+                        ForEach(actions()) { a in
                             Button(role: a.role) {
                                 annotating = nil
                                 Task { @MainActor in try? await Task.sleep(for: .milliseconds(220)); a.action() }
                             } label: {
                                 HStack(spacing: 5) {
-                                    if let symbol = a.symbol { Image(systemName: symbol).font(.system(size: 11.5, weight: .semibold)) }
+                                    if a.symbol == ShopNoteAction.trailMark { TrailMark(size: 13) }
+                                    else if let symbol = a.symbol { Image(systemName: symbol).font(.system(size: 11.5, weight: .semibold)) }
                                     Text(a.title).lineLimit(1).fixedSize()
                                 }.frame(maxWidth: .infinity)
                             }
@@ -347,11 +569,13 @@ struct ShopObject: View {
     /// Music as its LP sleeve (the page's own work) instead of a CD case.
     var asSleeve = false
     var palette: ArtworkPalette = .fallback
+    var cached = false
     var body: some View {
         if ShopStyle.enabled {
             ShopSprite(kind: asSleeve && entity.kind.isMusic ? "lp" : ShopStyle.objectKind(entity.kind),
                        artwork: VerifiedArtworkAssets.designAsset(for: entity.id) ?? entity.artworkAsset,
-                       title: entity.title, height: height, workID: SeedLibraryBridge.workID(entity.id))
+                       title: entity.title, height: height, workID: SeedLibraryBridge.workID(entity.id), cached: cached,
+                       face: PrintedFace(seed: entity.kind, title: entity.title, creator: entity.subtitle))
         } else {
             PhysicalObject(entity: entity, scale: height / PhysicalObject.baseSize(for: entity.kind).height, palette: palette, showsDisc: false)
         }

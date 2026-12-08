@@ -20,13 +20,12 @@ struct DiscoveryEditorialSection: View {
                             .frame(maxWidth: .infinity, alignment: .leading)
                         if index == 0 && showsConnections {
                             NavigationLink(value: Route.connections(id)) {
-                                Image(systemName: "point.3.connected.trianglepath.dotted")
-                                    .font(.body)
+                                TrailMark(size: 20)
                                     .frame(width: 44, height: 44)
                             }
                             .buttonStyle(.glass)
                             .buttonBorderShape(.circle)
-                            .accessibilityLabel("关系图")
+                            .accessibilityLabel(RelationBookletView.name)
                         }
                     }
                     EntityLinkedText(story.body, entities: story.entityLinks)

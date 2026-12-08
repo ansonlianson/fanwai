@@ -21,6 +21,7 @@ struct ITunesCatalogPayload: Decodable, Sendable {
         let artistLinkUrl: String?
         let collectionId: Int64?
         let collectionName: String?
+        let collectionArtistName: String?
         let collectionViewUrl: String?
         let artworkUrl100: String?
         let releaseDate: String?
@@ -110,7 +111,15 @@ struct ITunesCatalogPayload: Decodable, Sendable {
             if let albumID, let number = row.collectionId, let name = row.collectionName, !name.isEmpty,
                works[albumID] == nil {
                 let provenance = try source(row.collectionViewUrl, field: "collectionId · \(country)")
-                works[albumID] = Work(id: albumID, title: name, creator: isAlbum ? row.artistName ?? "" : "", kind: "专辑",
+                let albumCreator: String
+                if isAlbum { albumCreator = row.artistName ?? "" }
+                else if let colArtist = row.collectionArtistName, !colArtist.isEmpty,
+                        colArtist.caseInsensitiveCompare("Various Artists") != .orderedSame {
+                    albumCreator = colArtist
+                } else {
+                    albumCreator = row.artistName ?? ""
+                }
+                works[albumID] = Work(id: albumID, title: name, creator: albumCreator, kind: "专辑",
                                      art: artwork, detail: isAlbum ? String(row.releaseDate?.prefix(4) ?? "") : "",
                                      url: albumURL(row.collectionViewUrl), linkedCreatorIDs: isAlbum ? artistID.map { [$0] } ?? [] : [],
                                      catalogID: String(number), storeCountry: country, releaseDate: isAlbum ? row.releaseDate : nil,

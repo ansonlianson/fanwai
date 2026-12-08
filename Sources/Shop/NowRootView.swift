@@ -9,12 +9,18 @@ struct NowRootView: View {
     }
     private enum Destination: Hashable {
         case graph(root: String, focus: String, list: Bool), entity(String, root: String, source: String?)
+        /// One page of 线索 (0.5.52): the works from `root` to the one the page is about.
+        case level(root: String, trail: [String])
+        /// Search, opened from 唱片墙 (anson 12-02: the 搜索 tab is gone; it lives on the wall).
+        case search
         /// Built by hand: String(describing:) reflects on the enum and walked the Swift
         /// runtime's metadata on every root body (seen in the 11-17 crate-open profile).
         var key: String {
             switch self {
             case .graph(let root, let focus, let list): "g:" + root + ">" + focus + (list ? ":l" : "")
             case .entity(let id, let root, let source): "e:" + id + ">" + root + ":" + (source ?? "")
+            case .level(let root, let trail): "l:" + root + ">" + trail.joined(separator: ">")
+            case .search: "s"
             }
         }
     }
@@ -35,8 +41,22 @@ struct NowRootView: View {
     }
     @State private var storyLookup: StoryLookup?
     @State private var lookupDestination: Destination?
+    /// 线索 opens over the tabs (0.5.52): from the record it zooms out of the sleeve, and the tabs and
+    /// mini player underneath never change, so nothing flashes on the way back.
+    private struct BookletRequest: Identifiable { let root: String; let source: String?; var id: String { root } }
+    @State private var booklet: BookletRequest?
+    @State private var clueFrom: [String] = []
+    @State private var clueTo: [String] = []
+    @State private var clueShare: ShareContent?
+    @State private var pageGeneration = 0
+    @State private var bookletPath: [Destination] = []
+    /// The stack being read: 线索's own while it is open, else the selected tab's.
+    private var activePath: [Destination] {
+        if booklet != nil { return bookletPath }
+        return selection == .search ? searchPath : selection == .collection ? collectionPath : path
+    }
     private var visibleStoryID: String? {
-        let active = selection == .search ? searchPath : selection == .collection ? collectionPath : path
+        let active = activePath
         if case .entity(let id, _, _) = active.last { return id }
         return selection == .now && active.isEmpty ? session.entityID : nil
     }
@@ -44,13 +64,14 @@ struct NowRootView: View {
         pageRequest(visibleStoryID ?? "")
     }
     private var browseContext: LeadResearch.BrowseContext? {
-        let active = selection == .search ? searchPath : selection == .collection ? collectionPath : path
+        let active = activePath
         guard case .entity(let id, let root, _) = active.last, id != root else { return nil }
         let parent: String
         switch active.dropLast().last {
         case .entity(let previous, _, _): parent = previous
         case .graph(_, let focus, _): parent = focus
-        default: parent = root
+        case .level(_, let trail): parent = trail.last ?? root
+        default: parent = booklet.map { $0.root } ?? root
         }
         return .init(rootID: root, parentID: parent)
     }
@@ -72,6 +93,7 @@ struct NowRootView: View {
     // QQ 音乐 / 网易云 (DOMESTIC-STORY-ART/DESIGN.md): clipboard offer and first-run platform question.
     @State private var clipboardOffer = false
     @State private var dismissedClipboardChange = -1
+    @State private var shareImport: Task<Void, Never>?
     @State private var askPlatform = false
     @AppStorage("domestic.platformAsked") private var platformAsked = false
     @State private var queueRequest: String?
@@ -90,27 +112,32 @@ struct NowRootView: View {
     }
     private var palette: ArtworkPalette { .asset(session.entity.artworkAsset) }
     private var playbackEntity: SeedGraph.Entity? { SeedLibraryBridge.playbackEntity(in: library) }
+    private struct CounterPlayback: Equatable {
+        let platform: PlaybackPlatform
+        let track: SeedGraph.Entity?
+    }
     private var offeredPlaybackEntity: SeedGraph.Entity? {
         guard selection == .now, let pending = session.pendingEntity else { return nil }
         if let id = visibleStoryID, readers.reader(for: id).isReading { return nil }
         let visibleID: String?
         switch path.last {
         case .entity(let id, _, _): visibleID = id
-        case .graph: visibleID = nil
+        case .graph, .level, .search: visibleID = nil
         case nil: visibleID = session.entityID
         }
         if let visibleID,
-           library.catalog.canonicalID(for: SeedLibraryBridge.workID(visibleID)) ==
-            library.catalog.canonicalID(for: SeedLibraryBridge.workID(pending.id)) { return nil }
+           library.isSameSong(SeedLibraryBridge.workID(visibleID), SeedLibraryBridge.workID(pending.id)) { return nil }
         return pending
     }
     private var isPlaying: Bool {
+        guard library.playbackPlatform == .apple else { return false }
         if NowSession.usesPreviewPlayback && !library.canControlPlayback { return session.previewPlaying }
         return library.isPlaying && playbackEntity?.id == session.entityID
     }
     private var allEntities: [SeedGraph.Entity] {
         var seen = Set<String>()
-        return (SeedGraph.bundled.entities + SeedNowContent.extras + library.catalog.works.keys.map {
+        let seeds = PresetContent.enabled ? SeedGraph.bundled.entities + SeedNowContent.extras : []
+        return (seeds + library.catalog.works.keys.map {
             SeedLibraryBridge.entity(for: $0, in: library)
         }).filter { seen.insert($0.id).inserted }
     }
@@ -126,80 +153,168 @@ struct NowRootView: View {
             if next == selection, next == .search {
                 if searchPath.isEmpty { searchFocusRequest += 1 } else { searchPath.removeAll() }
             }
+            // 此刻 and 唱片墙 are one wall: the camera pulls back to it and pushes in again (REQ-1202 #6).
+            if selection == .now, next == .collection { arriveAtWall(); return }
+            if selection == .collection, next == .now { leaveWall(); return }
             selection = next
         })
     }
-    private var queuedIDs: Set<String> { selections.value(in: library).queued }
-
-    private var tabContent: some View {
-        // Apple Music's search tab: the first tap shows the page (with recent searches); tapping
-        // it again while there puts the cursor in the field, or pops back to the page first.
-        TabView(selection: tabSelection) {
-            Tab("此刻", systemImage: "opticaldisc", value: .now) {
-                NavigationStack(path: $path) {
-                    nowPage
-
-                        .navigationDestination(for: Destination.self) { destinationView($0) }
-                }
+    @State private var wallCamera = WallCamera.shared
+    @State private var transitionGen = 0
+    @State private var wallRootReset = 0
+    /// The home-indicator inset as the dock measured it (34 on the phones 番外 is drawn for).
+    @State private var dockSafeBottom: CGFloat = 34
+    private var activeStackBinding: Binding<[Destination]> {
+        Binding(
+            get: { selection == .collection ? collectionPath : (selection == .search ? searchPath : path) },
+            set: { next in
+                if selection == .collection { collectionPath = next }
+                else if selection == .search { searchPath = next }
+                else { path = next }
             }
-            Tab("收藏", systemImage: "books.vertical", value: .collection) {
-                NavigationStack(path: $collectionPath) {
-                    Group {
-                        if ShopStyle.enabled {
-                            ShopCollectionView(onOpen: { id in
-                                                   let entity = SeedLibraryBridge.entity(for: id, in: library)
-                                                   library.visit(id)
-                                                   collectionPath.append(.entity(entity.id, root: entity.id, source: nil))
-                                               },
-                                               onTrail: { collectionPath.append(.graph(root: $0, focus: $0, list: false)) },
-                                               onNext: { library.queueCollectedRecordNext($0) })
-                        } else {
-                            CollectionWall(onTrail: { collectionPath.append(.graph(root: $0, focus: $0, list: false)) }, onNext: { library.queueCollectedRecordNext($0) }, dockHeight: 0)
-                        }
-                    }
-
-                        .navigationDestination(for: Destination.self) { destinationView($0) }
+        )
+    }
+    /// The dock's tabs: a tap on the tab already showing goes back to its first page (and dismisses search on 唱片墙).
+    private func selectFromDock(_ next: Selection) {
+        guard next == selection else { tabSelection.wrappedValue = next; return }
+        withAnimation(PianwaiRuntime.reduceMotion(reduceMotion) ? nil : WallCamera.snappyControlSpring) {
+            if next == .now {
+                if !path.isEmpty {
+                    path.removeAll()
+                } else if let r = readers.active {
+                    r.scrollView?.setContentOffset(.zero, animated: !reduceMotion)
+                    if r.isReading { r.requestClose() }
                 }
-            }
-            Tab("搜索", systemImage: "magnifyingglass", value: .search, role: .search) {
-                NavigationStack(path: $searchPath) {
-                    Group {
-                        if ShopStyle.enabled {
-                            // 0.5.9: one field across every kind (search/SEARCH-DESIGN.md).
-                            ShopSearchView(focusRequest: searchFocusRequest) { id in
-                                // A QQ/网易云 user's chosen song goes onto the counter (此刻).
-                                if bringsToCounter(id) { bringIn(id); return }
-                                let entity = SeedLibraryBridge.entity(for: id, in: library)
-                                library.visit(id)
-                                push(.entity(entity.id, root: entity.id, source: nil))
-                            }
-                        } else {
-                            SearchView(embedded: true) { id in
-                                let entity = SeedLibraryBridge.entity(for: id, in: library)
-                                library.visit(id)
-                                push(.entity(entity.id, root: entity.id, source: nil))
-                            }
-                        }
-                    }
-                    .navigationDestination(for: Destination.self) { destinationView($0) }
-                }
+            } else {
+                collectionPath.removeAll()
+                wallRootReset += 1
             }
         }
+    }
+    private var wallNow: SeedGraph.Entity? { session.entity }
 
-        // Keep the same native dock occupancy across navigation. The map's
-        // selected-work summary is canvas content, not a third glass panel.
-        .tabViewBottomAccessory {
-            NowPlaybackAccessory(previewEntity: NowSession.usesPreviewPlayback ? session.entity : nil,
-                                 previewPlaying: session.previewPlaying, motionReceipt: motionReceipt, onPreviewToggle: { session.previewPlaying.toggle() },
-                                 onOpen: returnToPlaying, onSearch: openSearchField,
-                                 domesticRecord: library.playbackPlatform != .apple && session.holdsRecord ? session.entity : nil,
-                                 onListen: listenToCounter)
-                .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { playbackFrame = $0 }
-                .opacity(crateLifted ? 0.4 : 1).allowsHitTesting(!crateLifted)
+    private func arriveAtWall() {
+        moveCamera(to: .collection)
+        #if DEBUG && targetEnvironment(simulator)
+        if WorldReview.enabled && ProcessInfo.processInfo.arguments.contains("--req-interrupt") {
+            // XCTest waits for the UI to settle between taps. Deliver the second input at the
+            // reference video's 0.24 s interval through the same dock selection handler.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.24) {
+                selectFromDock(.now)
+            }
+        }
+        #endif
+    }
+    private func leaveWall() { moveCamera(to: .now) }
+
+    /// `velocity`: progress per second the finger left the camera with (a swipe between the tabs), kept by the spring.
+    private func moveCamera(to next: Selection, velocity: CGFloat = 0) {
+        let measure = PerfAction("tab")
+        if let reader = readers.active, reader.isReading { reader.reset() }
+        transitionGen += 1
+        let generation = transitionGen
+        let target: CGFloat = next == .collection ? 1 : 0
+        let reduce = PianwaiRuntime.reduceMotion(reduceMotion)
+        wallCamera.isTransitioning = true
+        let distance = target - wallCamera.progress
+        let animation: Animation = reduce ? ShopMotion.reduceMotion
+            : velocity == 0 || abs(distance) < 0.001 ? ShopMotion.camera
+            : .interpolatingSpring(duration: 0.5, bounce: 0, initialVelocity: Double(max(-8, min(8, velocity / distance))))
+        withAnimation(animation, completionCriteria: .removed) {
+            selection = next
+            wallCamera.progress = target
+        } completion: {
+            measure.finish()
+            guard generation == transitionGen else { return }
+            wallCamera.isTransitioning = false
+        }
+    }
+    private var queuedIDs: Set<String> { selections.value(in: library).queued }
+
+    // MARK: Swiping between 此刻 and 唱片墙 (0.5.65, anson 12-03: 「经常下意识左滑右滑想切换tab」)
+    // The finger scrubs the same camera the tab tap plays: 此刻 → 唱片墙 is a pull-back pivoting on the record at the
+    // left edge, so the picture flows left under a finger moving left (and right when it pushes back in). Left swipe goes
+    // to the tab on the right, as the dock orders them. The dock pill and the top-right icons change at the halfway point.
+    @State private var swipeFrom: Selection?
+    private func swipeAllowed(towardWall: Bool) -> Bool {
+        guard booklet == nil, !crateLifted, path.isEmpty, collectionPath.isEmpty, !wallCamera.isTransitioning,
+              !wallCamera.wallInlineSearchActive, !wallCamera.wallSelecting, wallCamera.wallPullProgress == 0,
+              !(readers.active?.isReading ?? false) else { return false }
+        return towardWall ? selection == .now : selection == .collection
+    }
+    private func swipeBegan() {
+        swipeFrom = selection
+        transitionGen += 1
+        wallCamera.isTransitioning = true
+    }
+    private func swipeChanged(_ dx: CGFloat) {
+        guard let from = swipeFrom, !PianwaiRuntime.reduceMotion(reduceMotion) else { return }
+        let p = min(1, max(0, from == .now ? -dx / TabSwipe.travel : 1 - dx / TabSwipe.travel))
+        var quiet = Transaction(); quiet.disablesAnimations = true
+        withTransaction(quiet) {
+            wallCamera.progress = p
+            let showing: Selection = p >= 0.5 ? .collection : .now
+            if selection != showing { selection = showing }
+        }
+    }
+    private func swipeEnded(_ dx: CGFloat, _ vx: CGFloat, _ cancelled: Bool) {
+        guard let from = swipeFrom else { return }
+        swipeFrom = nil
+        if PianwaiRuntime.reduceMotion(reduceMotion) {
+            let toward: CGFloat = from == .now ? -1 : 1
+            let go = !cancelled && (dx * toward > 60 || vx * toward > 400)
+            moveCamera(to: go ? (from == .now ? .collection : .now) : from)
+            return
+        }
+        let velocity = -vx / TabSwipe.travel
+        let projected = wallCamera.progress + velocity * 0.18
+        moveCamera(to: !cancelled && projected > 0.5 ? .collection : .now, velocity: cancelled ? 0 : velocity)
+    }
+
+    private var tabContent: some View {
+        @Bindable var library = library
+        let wallBottomInset = ShopDock<EmptyView>.contentInset(safeBottom: dockSafeBottom) + dockSafeBottom
+        return NavigationStack(path: activeStackBinding) {
+            spatialStage(wallBottomInset: wallBottomInset)
+                .navigationDestination(for: Destination.self) {
+                    destinationView($0)
+                        .safeAreaInset(edge: .bottom, spacing: 0) {
+                            Color.clear.frame(height: ShopDock<EmptyView>.contentInset(safeBottom: dockSafeBottom)).allowsHitTesting(false)
+                        }
+                }
+        }
+        .modifier(DockRoom(safeBottom: dockSafeBottom))
+
+        // One bottom row (ShopDock) with native Liquid Glass mini-player + native UIKit UITabBar.
+        // Read real safeAreaInsets BEFORE ignoring bottom safe area so bottomGap clears the Home Indicator cleanly.
+        .overlay(alignment: .bottom) {
+            GeometryReader { proxy in
+                let safeBottom = proxy.safeAreaInsets.bottom
+                let gap = ShopDock<EmptyView>.bottomGap(safeBottom: safeBottom)
+                VStack(spacing: 0) {
+                    Spacer(minLength: 0)
+                    ShopDock(selected: selection == .now ? .now : selection == .collection ? .wall : nil,
+                             onSelect: { item in selectFromDock(item == .now ? .now : .collection) }) {
+                        NowPlaybackAccessory(previewEntity: NowSession.usesPreviewPlayback ? session.entity : nil,
+                                             previewPlaying: session.previewPlaying, motionReceipt: motionReceipt, onPreviewToggle: { session.previewPlaying.toggle() },
+                                             onOpen: returnToPlaying, onSearch: openSearchField,
+                                             domesticRecord: library.playbackPlatform != .apple && session.holdsRecord ? session.entity : nil,
+                                             onListen: listenToCounter)
+                    }
+                    .padding(.horizontal, ShopDock<EmptyView>.horizontalMargin)
+                    .padding(.bottom, gap)
+                    .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { playbackFrame = $0 }
+                    .opacity(wallCamera.wallInlineSearchActive ? 0 : crateLifted ? 0.4 : 1).allowsHitTesting(!crateLifted && booklet == nil && !wallCamera.wallInlineSearchActive)
+                    .modifier(ClueDockMotion(c: wallCamera.paper))
+                }
+                .frame(width: proxy.size.width, height: proxy.size.height + safeBottom, alignment: .bottom)
+                .onChange(of: safeBottom, initial: true) { _, value in dockSafeBottom = value }
+            }
+            .ignoresSafeArea(.keyboard)
         }
         .environment(\.playbackTop, playbackFrame.isEmpty ? .infinity : playbackFrame.minY)
         .environment(cratePageTransition)
-        .modifier(ListeningDestinationPresenter())
+        .modifier(ListeningDestinationPresenter(active: booklet == nil))
         .onChange(of: listeningContext) { _, _ in library.listening.cancel() }
         .environment(stories)
         .environment(storySettings)
@@ -226,17 +341,7 @@ struct NowRootView: View {
             #endif
             await research.load(subject, library: library, context: browseContext)
         }
-        .sheet(item: $storyLookup, onDismiss: {
-            if let target = lookupDestination { lookupDestination = nil; push(target) }
-        }) { lookup in
-            NameLookupSheet(name: lookup.name) { id in
-                let entity = SeedLibraryBridge.entity(for: id, in: library)
-                lookupDestination = .entity(entity.id, root: lookup.root, source: nil)
-                library.visit(id); storyLookup = nil
-            }
-            .presentationDetents([.medium, .large]).presentationDragIndicator(.visible)
-            .presentationBackground { ShopPageBackdrop() }
-        }
+        .sheet(item: $storyLookup, onDismiss: afterNameLookup) { nameLookupSheet($0) }
         .onChange(of: scenePhase) { _, phase in
             if phase == .active {
                 checkClipboard()
@@ -261,9 +366,13 @@ struct NowRootView: View {
         .modifier(DeepDiveReceiptHook(toast: $toast, research: research))
         .modifier(DomesticHooks(askPlatform: $askPlatform, platformAsked: $platformAsked, toast: $toast,
                                 previewing: NowSession.usesPreviewPlayback, checkClipboard: checkClipboard))
-        .tabBarMinimizeBehavior(.never)
-        .tint(RecordStoreConcept.current?.accent ?? RecordShopArtReview.current?.accent ?? palette.ac.color)
+        .tint(RecordStoreConcept.current?.accent ?? RecordShopArtReview.current?.accent ?? ShopDock<EmptyView>.warmAccent)
         .preferredColorScheme(RecordStoreConcept.current?.colorScheme ?? .dark)
+        .onChange(of: booklet?.id, initial: true) { _, id in
+            CoverPresentation.shared.open = false
+            if id == nil { wallCamera.paper = 0; wallCamera.clueOld = nil; wallCamera.clueNew = nil }
+        }
+
     }
     var body: some View {
         let _ = EvalPerformance.event("NowRootView.body")
@@ -302,9 +411,10 @@ struct NowRootView: View {
                     .transition(.opacity).allowsHitTesting(false).accessibilityIdentifier("now-feedback")
             }
         }
-        .modifier(ShopUtilityPresenter(utility: utility, eligible: canOfferUpdate))
+        .modifier(ShopUtilityPresenter(utility: utility, eligible: canOfferUpdate, active: true))
         .sheet(item: $library.sourceSheet) { id in NavigationStack { SourcesView(id: id) } }
         .task { DesignFonts.shared.prepare(); ShopPlates.shared.prewarm() }
+
         .task { await AccountStorefront.sync(library) }
         .task {
             #if DEBUG && targetEnvironment(simulator)
@@ -315,6 +425,13 @@ struct NowRootView: View {
                 if let playbackEntity { session.receiveLiveTrack(playbackEntity) }
                 path = [.entity(id.rawValue, root: session.entityID, source: nil)]
             }
+            if WorldReview.enabled, ProcessInfo.processInfo.arguments.contains("--req-motion-input") {
+                let inputs: [(Double, Selection)] = [(4,.collection),(5.4,.now),(6.8,.collection),(7.04,.now)]
+                for (time, item) in inputs {
+                    DispatchQueue.main.asyncAfter(deadline:.now()+time) { selectFromDock(item) }
+                }
+            }
+            if WorldReview.number("e") == 1 { selection = .collection }
             if CollectionWallFixture.requested {
                 CollectionWallFixture.install(in: library)
                 selection = .collection
@@ -329,9 +446,11 @@ struct NowRootView: View {
             guard toast != nil else { return }
             do { try await Task.sleep(for: .seconds(2.5)); withAnimation { toast = nil } } catch {}
         }
-        .onChange(of: selection) { _, value in
+        .onChange(of: selection, initial: true) { _, value in
             if value == .collection { library.tab = .collection }
             else if value == .now { library.tab = .now }
+            let target: CGFloat = value == .collection ? 1 : 0
+            if wallCamera.progress != target { wallCamera.progress = target }
         }
         .onChange(of: LookupCoordinator.shared.openRequest, initial: true) { _, request in
             guard let request, let entity = resolvedEntity(request.subjectID) else { return }
@@ -342,10 +461,14 @@ struct NowRootView: View {
                 LookupCoordinator.shared.didPresent(request)
             }
         }
-        .onChange(of: playbackEntity, initial: true) { _, _ in
-            ArtworkTint.shared.prewarm(playbackEntity?.artworkAsset)
+        .onChange(of: CounterPlayback(platform: library.playbackPlatform, track: playbackEntity), initial: true) { _, playback in
+            if session.platform != playback.platform {
+                shareImport?.cancel()
+                session = NowSession(platform: playback.platform)
+            }
+            ArtworkTint.shared.prewarm(playback.track?.artworkAsset)
             if !NowSession.usesPreviewPlayback {
-                session.receiveLiveTrack(playbackEntity, preserveReading: !path.isEmpty || LookupCoordinator.shared.openRequest != nil)
+                session.receiveLiveTrack(playback.track, preserveReading: !path.isEmpty || LookupCoordinator.shared.openRequest != nil)
             }
         }
         .onChange(of: library.next) { _, next in
@@ -365,9 +488,22 @@ struct NowRootView: View {
 
     @ViewBuilder private func destinationView(_ target: Destination) -> some View {
         switch target {
-        case .graph(let root, let focus, let list):
-            RelationMapView(root: root, initialFocus: focus, initiallyListing: list, queuedIDs: queuedIDs, savedIDs: savedIDs,
-                            onEntity: { openFromMap($0, root: root) }, onNext: enqueue, onSave: save)
+        case .graph(let root, let focus, _):
+            // Kept for old restored stacks: the same pages, opened at that work.
+            bookletLevel(root: root, trail: RelationBookletView.trail(root: root, to: focus, dynamic: !SeedNowContent.contains(root),
+                                                                      library: library, research: research), first: false)
+        case .level(let root, let trail):
+            bookletLevel(root: root, trail: trail, first: false)
+                .navigationTransition(.zoom(sourceID: RelationBookletView.sourceID(trail), in: objectTransition))
+        case .search:
+            // 0.5.9: one field across every kind (search/SEARCH-DESIGN.md); opened from 唱片墙 since 0.5.53.
+            ShopSearchView(focusRequest: searchFocusRequest) { id in
+                // A QQ/网易云 user's chosen song goes onto the counter (此刻).
+                if bringsToCounter(id) { bringIn(id); return }
+                let entity = SeedLibraryBridge.entity(for: id, in: library)
+                library.visit(id)
+                push(.entity(entity.id, root: entity.id, source: nil))
+            }
         case .entity(let id, let root, _):
             // 0.5.8: every work page uses the standard push, so the only way back is the native
             // right swipe (or the back button). The zoom transition added a pull-down dismissal
@@ -377,8 +513,217 @@ struct NowRootView: View {
             }
         }
     }
+    private func afterNameLookup() {
+        if let target = lookupDestination { lookupDestination = nil; push(target) }
+    }
+    private func nameLookupSheet(_ lookup: StoryLookup) -> some View {
+        NameLookupSheet(name: lookup.name) { id in
+            let entity = SeedLibraryBridge.entity(for: id, in: library)
+            lookupDestination = .entity(entity.id, root: lookup.root, source: nil)
+            library.visit(id); storyLookup = nil
+        }
+        .presentationDetents([.medium, .large]).presentationDragIndicator(.visible)
+        .presentationBackground { ShopPageBackdrop() }
+    }
+    /// One page of 线索. Diving pushes the next page; a stop on the trail pops back to it.
+    private func bookletLevel(root: String, trail: [String], first: Bool, active: Bool = true) -> some View {
+        RelationBookletView(root: root, trail: trail, transition: objectTransition, isFirst: first,
+                            onDive: { id in turnClue(root:root,to:trail+[id]) },
+                            onTrail: { index in backTo(root: root, trail: Array(trail.prefix(index + 1))) },
+                            onClose: closeClue,
+                            onEntity: { openFromMap($0, root: root) }, onSave: save, active: active)
+    }
+    private func backTo(root: String, trail: [String]) {
+        if let index = bookletPath.lastIndex(where: { if case .level(let r, let t) = $0 { return r == root && t == trail }; return false }) {
+            bookletPath = Array(bookletPath.prefix(index + 1))
+        } else if trail.count == 1, booklet?.root == root {
+            bookletPath = []
+        }
+    }
+    /// Opens 线索 over the tabs at `trail` (each step its own page, so back goes up one level).
+    private func openBooklet(root: String, trail: [String], source: String?, measure: PerfAction) {
+        let target = trail.isEmpty ? [root] : trail
+        path.removeAll(); collectionPath.removeAll()
+        pageGeneration += 1
+        let generation = pageGeneration
+        let open = {
+            guard generation == pageGeneration else { measure.finish(); return }
+            bookletPath = target.count > 1 ? [.level(root:root,trail:target)] : []
+            clueFrom = target; clueTo = []
+            wallCamera.clueOld = target.last.flatMap(resolvedEntity)
+            wallCamera.clueNew = nil; wallCamera.level = 0
+            booklet = BookletRequest(root:root,source:source)
+            // Lay the page out while it is still below the screen, then raise it on the next turn of the run loop,
+            // so building the rows never lands inside the rise.
+            DispatchQueue.main.async {
+                guard generation == pageGeneration else { measure.finish(); return }
+                withAnimation(ShopMotion.camera, completionCriteria: .removed) { wallCamera.paper = 1 } completion: { measure.finish() }
+            }
+        }
+        if selection == .collection {
+            wallCamera.clueOld = target.last.flatMap(resolvedEntity)
+            withAnimation(ShopMotion.camera,completionCriteria:.logicallyComplete) {
+                selection = .now; wallCamera.progress = 0
+            } completion: { open() }
+        } else { open() }
+
+    }
+    /// The work whose page lies right under 线索.
+    private var currentTrail: [String] {
+        for item in bookletPath.reversed() {
+            if case .level(_, let trail) = item { return trail }
+        }
+        return booklet.map { [$0.root] } ?? []
+    }
+
+    private func turnClue(root:String, to trail:[String]) {
+        let measure = trail.count > currentTrail.count ? PerfAction("level") : nil
+        guard trail != currentTrail, let destination = trail.last else { return }
+        let previous = currentTrail
+        let forward = trail.count > previous.count
+        let from = forward ? previous : trail
+        let to = forward ? trail : previous
+        var quiet = Transaction(); quiet.disablesAnimations = true
+        withTransaction(quiet) {
+            clueFrom = from; clueTo = to
+            wallCamera.clueOld = from.last.flatMap(resolvedEntity)
+            wallCamera.clueNew = to.last.flatMap(resolvedEntity)
+            wallCamera.level = forward ? 0 : 1
+            bookletPath = trail.count > 1 ? [.level(root:root,trail:trail)] : []
+        }
+        pageGeneration += 1
+        let generation = pageGeneration
+        // As on opening: the new page is laid out first, the push starts on the next turn of the run loop.
+        DispatchQueue.main.async {
+        guard generation == pageGeneration else { measure?.finish(); return }
+        withAnimation(ShopMotion.camera, completionCriteria:.removed) {
+            wallCamera.level = forward ? 1 : 0
+        } completion: {
+            measure?.finish()
+            guard generation == pageGeneration, booklet != nil else { return }
+            var clear = Transaction(); clear.disablesAnimations = true
+            withTransaction(clear) {
+                clueFrom = trail; clueTo = []
+                wallCamera.clueOld = resolvedEntity(destination); wallCamera.clueNew = nil; wallCamera.level = 0
+            }
+        }
+        }
+    }
+
+    private func closeClue() {
+        pageGeneration += 1
+        let generation = pageGeneration
+        withAnimation(ShopMotion.camera,completionCriteria:.removed) { wallCamera.paper = 0 } completion: {
+            guard pageGeneration == generation else { return }
+            booklet = nil; bookletPath = []; clueFrom = []; clueTo = []; wallCamera.level = 0
+            if session.pendingEntity != nil { session.acceptPending() }
+            else if !NowSession.usesPreviewPlayback, let playing = playbackEntity { session.showLive(playing) }
+        }
+    }
+
+    private func clueBack(_ root:String) {
+        let trail = currentTrail
+        if trail.count > 1 { turnClue(root:root,to:Array(trail.dropLast())) } else { closeClue() }
+    }
+
+    private func paperOverlay(root:String, size:CGSize) -> some View {
+        let unit = size.width / 402
+        let top = 318*unit
+        let moving = ShopLayerState(e:0,c:wallCamera.paper,p2:wallCamera.level)
+        return ZStack(alignment:.topLeading) {
+            CluePaper.paper
+            Canvas { ctx, bounds in
+                let img = Image(uiImage:ShopPlates.shared.worldImage("clue-paper.jpg"))
+                for i in 0..<max(1,Int(ceil(bounds.height / size.width))) {
+                    ctx.draw(img,in:CGRect(x:0,y:CGFloat(i)*size.width,width:size.width,height:size.width))
+                }
+            }.allowsHitTesting(false)
+            // Closed, the first page of the song on 此刻 waits here already drawn (0.5.65, anson 12-03 「展开线索卡片的时候，
+            // 还是有卡顿」: building the page on the tap cost 80–100 ms before the paper could move).
+            let pages = booklet == nil ? (session.entityID.isEmpty ? [] : [[session.entityID]]) : [clueFrom, clueTo].filter { !$0.isEmpty }
+            ForEach(pages, id: \.self) { trail in
+                bookletLevel(root: root, trail: trail, first: trail.count == 1, active: booklet != nil)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                    .offset(x: (trail == clueFrom ? moving.oldPageX : moving.newPageX) * unit)
+                    .accessibilityHidden(trail != currentTrail)
+            }
+        }.frame(width:size.width,height:max(1,size.height-top),alignment:.topLeading)
+            .clipped()
+            // 0.5.65: the paper's shadow is a fixed gradient above its edge. A `.shadow` on the whole page was
+            // re-rendered offscreen on every frame of the rise.
+            .overlay(alignment: .top) { PaperEdgeShadow().offset(y: -PaperEdgeShadow.height) }
+            .offset(y:size.height+(top-size.height)*wallCamera.paper)
+            .simultaneousGesture(DragGesture(minimumDistance:12).onEnded { value in
+                if value.translation.height > abs(value.translation.width),
+                   (value.translation.height > 120 || value.predictedEndTranslation.height > 240) { closeClue() }
+                else if value.startLocation.x < 28, value.translation.width > 70,
+                        abs(value.translation.height) < 80 { clueBack(root) }
+            })
+    }
+
+    private func clueNavigation(root:String) -> some View {
+        HStack(spacing:10) {
+            Button { clueBack(root) } label: { Image(systemName:"chevron.left").frame(width:44,height:44) }
+                .glassEffect(.regular.interactive(),in:.circle).accessibilityLabel("返回").accessibilityIdentifier("booklet-close")
+            if currentTrail.count > 1 {
+                GeometryReader { viewport in
+                    ScrollView(.horizontal) {
+                        HStack(spacing: 0) {
+                            ForEach(Array(currentTrail.enumerated()), id: \.offset) { index, id in
+                                if index > 0 {
+                                    Path { p in
+                                        p.move(to: CGPoint(x: 0, y: 6))
+                                        p.addQuadCurve(to: CGPoint(x: 26, y: 6), control: CGPoint(x: 13, y: 11))
+                                    }.stroke(CluePaper.thread, lineWidth: 1.3).frame(width: 26, height: 12)
+                                }
+                                if let entity = resolvedEntity(id) {
+                                    let current = index == currentTrail.count - 1
+                                    Button { turnClue(root: root, to: Array(currentTrail.prefix(index + 1))) } label: {
+                                        HStack(spacing: 7) {
+                                            ShopCover(artwork: entity.artworkAsset, title: entity.title, workID: SeedLibraryBridge.workID(id))
+                                                .frame(width: 28, height: 28).clipShape(RoundedRectangle(cornerRadius: 3))
+                                                .overlay(RoundedRectangle(cornerRadius: 3).stroke(Color(red: 1, green: 248/255, blue: 236/255).opacity(0.9), lineWidth: 1.5))
+                                            if current { Text(entity.title).font(.system(size: 13.5, weight: .semibold)).lineLimit(1) }
+                                        }
+                                        .padding(.leading, current ? 3 : 0).padding(.trailing, current ? 11 : 0)
+                                        .padding(.vertical, current ? 3 : 0)
+                                        .frame(maxWidth: current ? 150 : nil)
+                                        .foregroundStyle(.white)
+                                        .background(Color(red: 1, green: 244/255, blue: 228/255).opacity(current ? 0.16 : 0), in: Capsule())
+                                        .overlay { if current { Capsule().strokeBorder(.white.opacity(0.2), lineWidth: 0.5) } }
+                                    }.accessibilityIdentifier("booklet-crumb-"+id)
+                                }
+                            }
+                        }.frame(minWidth: viewport.size.width, minHeight: 38)
+                    }.scrollIndicators(.hidden).defaultScrollAnchor(.trailing).accessibilityIdentifier("booklet-trail")
+                }.frame(height: 38).padding(.trailing, 126)
+            }
+        }.buttonStyle(.plain).foregroundStyle(CluePaper.thread)
+    }
+
+    @ViewBuilder private func clueActions(root:String) -> some View {
+        let ids = currentTrail.map(SeedLibraryBridge.workID)
+        Button { clueShare = ShareCapture.relation(ids:ids,library:library) } label: {
+            Image(systemName:"square.and.arrow.up").frame(width:50,height:44)
+        }.accessibilityLabel("分享这条路").accessibilityIdentifier("booklet-share")
+        if let id = currentTrail.last, let entity = resolvedEntity(id) {
+            let saved = SeedLibraryBridge.saved(entity,in:library)
+            Button {
+                library.withStarFeedback(.capture(entity,library:library,research:research,detail:"",relation:"",surface:"booklet")) {
+                    if saved { SeedLibraryBridge.unsave(entity,in:library) } else { save(entity) }
+                }
+            } label: { Image(systemName:saved ? "star.fill" : "star").frame(width:50,height:44) }
+                .disabled(!entity.kind.isMusic).accessibilityLabel(saved ? "从唱片墙取下" : "收藏到唱片墙").accessibilityIdentifier("booklet-star")
+        }
+    }
+    private var underBooklet: String? {
+        let tab = selection == .search ? searchPath : selection == .collection ? collectionPath : path
+        if case .entity(let id, _, _) = tab.last { return id }
+        return selection == .now && tab.isEmpty ? session.entityID : nil
+    }
     /// Back to the top of 此刻, showing the song that is playing now.
     private func returnToPlaying() {
+        booklet = nil
         let measurement = EvalPerformance.begin("SongSwitch")
         defer { measurement?.end() }
         EvalFrameWindow.observe("SongSwitch")
@@ -431,6 +776,13 @@ struct NowRootView: View {
     private func openFromMap(_ id: String, root: String) {
         let target = library.catalog.canonicalID(for: SeedLibraryBridge.workID(id))
         func same(_ other: String) -> Bool { library.catalog.canonicalID(for: SeedLibraryBridge.workID(other)) == target }
+        if booklet != nil {
+            closeClue()
+            if let under = underBooklet, same(under) { return }
+            library.visit(target)
+            path.append(.entity(id,root:root,source:nil))
+            return
+        }
         let active = selection == .search ? searchPath : selection == .collection ? collectionPath : path
         if case .graph? = active.last {
             let below = active.dropLast().last
@@ -454,12 +806,17 @@ struct NowRootView: View {
         defer { measurement?.end() }
         EvalFrameWindow.observe("PagePush")
         if case .entity(let id, _, _) = target { noteRecentLater(id) }
+        // Anonymous counts: a related work opened from another page (not a song's own page).
+        if case .entity(let id, let root, let source) = target, id != root {
+            UsageStats.shared.record(.workOpen, ["from": source == nil ? "card" : "story", "kind": resolvedEntity(id)?.kind.rawValue ?? "other"])
+        }
         // Install reviewed text before the destination lays out. The crate's
         // sleeve flight must land on the final (compact) hero frame.
         if case .entity(let id, _, _) = target, let entity = resolvedEntity(id) {
             stories.load(id, reviewedStories: NowStoryContent.stories(for: entity, catalog: library.catalog), collectMaterials: false)
         }
-        if selection == .search { searchPath.append(target) }
+        if booklet != nil { bookletPath.append(target) }
+        else if selection == .search { searchPath.append(target) }
         else if selection == .collection { collectionPath.append(target) }
         else { path.append(target) }
     }
@@ -485,10 +842,234 @@ struct NowRootView: View {
                   onCreator: { openCreator(of: entity.id, root: root) })
         }
     }
-    private func page(_ entity: SeedGraph.Entity, root: String, current: Bool) -> some View {
+    /// Unified root spatial stage hosting BOTH 此刻 (`nowPage`) and 唱片墙 (`RecordWallView`) inside
+    /// a single `NavigationStack` with a single persistent top-right Liquid Glass toolbar capsule.
+    @ViewBuilder private func spatialStage(wallBottomInset: CGFloat) -> some View {
+        GeometryReader { geo in
+            ZStack(alignment: .topLeading) {
+                ShopNowPage.base.ignoresSafeArea()
+
+                Group {
+                    if ShopStyle.enabled {
+                        RecordWallView(
+                            now: wallNow,
+                            nowPlaying: isPlaying,
+                            onOpen: { id in
+                                let entity = SeedLibraryBridge.entity(for: id, in: library)
+                                library.visit(id)
+                                collectionPath.append(.entity(entity.id, root: entity.id, source: nil))
+                            },
+                            onInspect: { id in bringIn(id) },
+                            onTrail: { openSavedWalk($0) },
+                            onClue: { id in openGraph(SeedLibraryBridge.entity(for:id,in:library).id) },
+                            onNext: { library.queueCollectedRecordNext($0) },
+                            onSearch: { openSearchField() },
+                            onNow: { tabSelection.wrappedValue = .now },
+                            searchRequest: searchFocusRequest,
+                            wallRootReset: wallRootReset,
+                            bottomInset: wallBottomInset,
+                            embedInSpatialStage: true
+                        )
+                    } else {
+                        CollectionWall(onTrail: { openSavedWalk($0) }, onNext: { library.queueCollectedRecordNext($0) }, dockHeight: 0)
+                    }
+                }
+                .frame(width: geo.size.width, height: geo.size.height)
+                .allowsHitTesting(selection == .collection)
+                .accessibilityHidden(selection != .collection)
+                nowPage
+                    .environment(\.shopReadingWall,true)
+                    .frame(width: geo.size.width, height: geo.size.height)
+                    .allowsHitTesting(selection == .now && booklet == nil)
+                    .accessibilityHidden(selection != .now || booklet != nil)
+
+                paperOverlay(root: booklet?.root ?? session.entityID, size: geo.size)
+                    .overlay(alignment: .leading) {
+                        if let booklet {
+                            Color.clear.frame(width:22).contentShape(.rect)
+                                .gesture(DragGesture(minimumDistance:12).onEnded { value in
+                                    if value.translation.width > 70 && abs(value.translation.height) < 80 { clueBack(booklet.root) }
+                                }).accessibilityHidden(true)
+                        }
+                    }
+                    .allowsHitTesting(booklet != nil)
+                    .accessibilityHidden(booklet == nil)
+
+            }
+            .frame(width: geo.size.width, height: geo.size.height)
+            .gesture(TabSwipe(allows: swipeAllowed(towardWall:), began: swipeBegan, changed: swipeChanged, ended: swipeEnded))
+        }
+        .ignoresSafeArea()
+        .navigationTitle("")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbarRole(.editor)
+        .toolbar(selection == .collection && wallCamera.wallInlineSearchActive ? .hidden : .visible, for: .navigationBar)
+        .toolbar(.hidden, for: .navigationBar)
+        .overlay(alignment: .topLeading) {
+            if let request = booklet {
+                clueNavigation(root:request.root)
+                    .opacity(ShopLayerState(e:0,c:wallCamera.paper,p2:wallCamera.level).backOpacity)
+                    .padding(.leading,16).padding(.top,62)
+            }
+        }
+        .overlay(alignment: .topTrailing) {
+            let active = selection == .collection && wallCamera.wallInlineSearchActive
+            let q = selection == .collection ? wallCamera.wallPullProgress : 0
+            let width = active ? 302.0 : 100 + 270 * q
+            ZStack(alignment: .topTrailing) {
+                ZStack(alignment: .leading) {
+                    HStack(spacing: 0) {
+                        if let request = booklet { clueActions(root: request.root) }
+                        else {
+                            unifiedToolbarPrimaryButton.frame(width: 50, height: 44)
+                            unifiedToolbarSecondarySlot.frame(width: 50, height: 44)
+                        }
+                    }.opacity(0.001).allowsHitTesting(!active).accessibilityHidden(active)
+                    let first = booklet != nil ? "square.and.arrow.up" : primarySymbol
+                    let second = booklet != nil ? (clueSaved ? "star.fill" : "star") :
+                        selection == .collection ? (wallCamera.wallSelecting ? "checkmark" : "checkmark.circle") : "ellipsis"
+                    HStack(spacing: 14) {
+                        StageToolbarGlyph(icon: first, delay: 0)
+                        StageToolbarGlyph(icon: second, delay: 0.04).opacity(active ? 0 : 1 - smoothstep(0, 0.3, q))
+                    }.padding(.leading, 15).foregroundStyle(CluePaper.thread)
+                        .allowsHitTesting(false).accessibilityHidden(true)
+                    if active { WallSearchField(camera: wallCamera).padding(.leading, 52).padding(.trailing, 66) }
+                    else if q > 0 {
+                        Text("歌名、歌手或音乐链接").font(.system(size: 15.5)).foregroundStyle(.white.opacity(0.6))
+                            .lineLimit(1).padding(.leading, 52).opacity(smoothstep(0.6, 1, q)).allowsHitTesting(false)
+                    }
+                }.buttonStyle(.plain).frame(width: width, height: 44, alignment: .leading)
+                    .glassEffect(.regular.interactive(), in: .capsule)
+                    .accessibilityElement(children: .contain).accessibilityIdentifier("wall-toolbar-capsule")
+                if active {
+                    Button("取消") { wallCamera.searchCancelTick += 1 }
+                        .buttonStyle(.plain).font(.system(size: 16, weight: .medium)).foregroundStyle(CluePaper.thread)
+                        .frame(width: 50, height: 44).contentShape(.interaction, Rectangle().inset(by: -7))
+                        .accessibilityIdentifier("wall-inline-search-cancel")
+                }
+            }.padding(.trailing, 17).padding(.top, 62)
+        }.ignoresSafeArea()
+        .sharePreview($clueShare)
+    }
+
+    private enum ToolbarLeftMode: Equatable {
+        case nowGraph, nowCollapse, wallSearch, wallTrash
+    }
+
+    private var currentToolbarLeftMode: ToolbarLeftMode {
+        if selection == .collection {
+            return wallCamera.wallSelecting ? .wallTrash : .wallSearch
+        } else {
+            return readers.reader(for: session.entityID).isReading ? .nowCollapse : .nowGraph
+        }
+    }
+
+    private var clueSaved: Bool {
+        guard let id = currentTrail.last, let entity = resolvedEntity(id) else { return false }
+        return SeedLibraryBridge.saved(entity,in:library)
+    }
+    private var primarySymbol: String {
+        switch currentToolbarLeftMode {
+        case .nowGraph: "trail"
+        case .nowCollapse: "chevron.down"
+        case .wallSearch: "magnifyingglass"
+        case .wallTrash: "trash"
+        }
+    }
+    private var unifiedToolbarPrimaryButton: some View {
+        let mode = currentToolbarLeftMode
+        let isDisabled: Bool = switch mode {
+        case .nowGraph: !wallCamera.nowHasGraph
+        case .nowCollapse, .wallSearch: false
+        case .wallTrash: wallCamera.wallSelectedCount == 0
+        }
+        let a11yLabel: String = switch mode {
+        case .nowGraph: RelationBookletView.name
+        case .nowCollapse: "收起故事"
+        case .wallSearch: "搜索"
+        case .wallTrash: "从唱片墙取下所选"
+        }
+        let a11yID: String = switch mode {
+        case .nowGraph: "now-graph"
+        case .nowCollapse: "story-collapse"
+        case .wallSearch: "wall-search"
+        case .wallTrash: "collection-remove-selected"
+        }
+        return Button {
+            switch mode {
+            case .nowGraph: openGraph(session.entityID, root: nil)
+            case .nowCollapse: readers.reader(for: session.entityID).requestClose()
+            case .wallSearch: wallCamera.wallSearchTick += 1
+            case .wallTrash: wallCamera.wallRemoveSelectedTick += 1
+            }
+        } label: {
+            Color.clear.frame(width: 44, height: 44).contentShape(.rect)
+        }
+        .disabled(isDisabled)
+        .accessibilityLabel(a11yLabel)
+        .accessibilityValue(mode == .wallTrash ? "已选择 \(wallCamera.wallSelectedCount) 件" : "")
+        .accessibilityIdentifier(a11yID)
+    }
+
+    private var unifiedToolbarSecondarySlot: some View {
+        let onWall = (selection == .collection)
+        let pullFade = onWall ? Double(1 - wallCamera.wallPullProgress) : 1.0
+        let catalogID = library.catalog.canonicalID(for: SeedLibraryBridge.workID(session.entityID))
+        let currentWork = library.catalog.work(catalogID)
+        let isSeed = SeedNowContent.contains(session.entityID) && RecordShopArtReview.current == nil
+        let loading = !isSeed && research.state(session.entityID) == .loading
+        let fallbackOption: ShopPageMenu.FallbackOption? = {
+            guard let platform = library.fallbackPlatform,
+                  let title = library.fallbackActionTitle(for: currentWork) else { return nil }
+            return .init(workID: catalogID, title: title, platform: platform)
+        }()
+        return ZStack {
+            let selecting = wallCamera.wallSelecting
+            Button { wallCamera.wallToggleSelectTick += 1 } label: {
+                Color.clear.frame(width: 28, height: 28).contentShape(.rect)
+            }
+            .disabled(!selecting && !wallCamera.wallCanMultiselect)
+            .accessibilityLabel(selecting ? "完成" : "多选")
+            .accessibilityIdentifier(selecting ? "collection-selection-done" : "collection-multiselect")
+            .allowsHitTesting(onWall).accessibilityHidden(!onWall)
+                ShopPageMenu(
+                    isMusic: session.entity.kind.isMusic,
+                    canQueue: library.playbackPlatform == .apple && currentWork.isSong && currentWork.catalogRecordingID != nil,
+                    canSave: false,
+                    needsConnection: library.playbackPlatform == .apple && !library.musicConnected,
+                    listenTitle: PlaybackPlatform.playTitle,
+                    appleURL: library.playbackPlatform == .apple ? EntityActions.destination("在 Apple Music 打开", session.entity, library: library) : nil,
+                    listenID: EntityActions.playbackID(session.entity, library: library),
+                    fallbackOption: fallbackOption,
+                    canRefresh: !isSeed && research.state(session.entityID) != .loading,
+                    isLoading: loading,
+                    hasSources: false,
+                    onConnect: { Task { await library.connectMusic() } },
+                    onNext: { enqueue(session.entity) },
+                    onSave: { save(session.entity) },
+                    onRetry: { refresh(session.entityID) },
+                    onSources: { library.sourceSheet = catalogID },
+                    onStop: { research.stop(session.entityID) },
+                    feedbackContextID: session.entityID,
+                    onFeedback: { wallCamera.feedbackRequestTick += 1 },
+                    onSettings: { utility.show(.settings) },
+                    onContact: { utility.show(.contact) },
+                    onUpdate: { utility.show(.update) }
+                )
+                .equatable()
+                .opacity(onWall ? 0 : 1)
+                .allowsHitTesting(!onWall).accessibilityHidden(onWall)
+        }
+        .frame(width: 28, height: 28)
+        .opacity(pullFade)
+    }
+
+    private func page(_ entity: SeedGraph.Entity, root: String, current: Bool, inSpatialStage: Bool = false) -> some View {
         let action = actions(for: entity, root: root, current: current)
+        let tabActive = !inSpatialStage || selection == .now || wallCamera.isTransitioning
         return ShopNowPage(entity: entity, transitionNamespace: objectTransition, navigationRoot: root,
                     isCurrent: current, isPlaying: current && isPlaying, idle: current && session.state == .idle && !session.isWelcomeCase,
+                    isTabActive: tabActive, embedInSpatialStage: inSpatialStage,
                     onStoryName: action.onStoryName, onReadingName: action.onReadingName,
                     onGraph: action.onGraph, onOpen: action.onOpen, onPlayback: action.onPlayback,
                     onNext: action.onNext, onSave: action.onSave, onWorks: action.onWorks,
@@ -499,7 +1080,7 @@ struct NowRootView: View {
     private var canOfferUpdate: Bool {
         (library.onboardingDone || NowSession.usesPreviewPlayback) && !askPlatform
             && scenePhase == .active && selection == .now && path.isEmpty
-            && storyLookup == nil && library.sourceSheet == nil && !clipboardOffer
+            && storyLookup == nil && library.sourceSheet == nil && !clipboardOffer && booklet == nil
             && readers.active?.isReading != true && !crateLifted && collectionArrival == nil
             && research.state(session.entityID) != .loading
     }
@@ -510,7 +1091,7 @@ struct NowRootView: View {
         nowRecordPage
     }
     private var nowRecordPage: some View {
-        page(session.entity, root: session.entityID, current: true)
+        page(session.entity, root: session.entityID, current: true, inSpatialStage: true)
             .task { session.remember(session.entityID); await session.prepare() }
     }
     private func entityPage(_ entity: SeedGraph.Entity, root: String) -> some View {
@@ -533,18 +1114,27 @@ struct NowRootView: View {
         }
     }
     private func openGraph(_ id: String, root: String? = nil, list: Bool = false) {
-        guard let entity = resolvedEntity(id) else { return }
+        let measure = PerfAction("clue")
+        guard let entity = resolvedEntity(id) else { measure.finish(); return }
         do {
             _ = try SeedLibraryBridge.install(entity, into: library)
             session.remember(id)
             let origin = root ?? session.entityID
             let graphRoot = SeedNowContent.contains(id) && SeedNowContent.contains(origin) ? origin : id
-            push(.graph(root: graphRoot, focus: id, list: list))
-        } catch { toast = library.catalog.storageError }
+            let trail = RelationBookletView.trail(root: graphRoot, to: id, dynamic: !SeedNowContent.contains(graphRoot),
+                                                  library: library, research: research)
+            openBooklet(root: graphRoot, trail: trail, source: RelationBookletView.sleeveID(id), measure: measure)
+        } catch { measure.finish(); toast = library.catalog.storageError }
+    }
+    /// From 收藏: the song's walk as it was last left (anson 11-20 「它会跟着之后的挖掘」).
+    private func openSavedWalk(_ root: String) {
+        let measure = PerfAction("clue")
+        let trail = RelationTrailStore().load(root: root)?.focusPath ?? [root]
+        openBooklet(root: root, trail: trail.first == root ? trail : [root], source: nil, measure: measure)
     }
     private func togglePlayback() {
         // The counter's record cannot be played here; it opens in QQ 音乐 / 网易云.
-        if library.playbackPlatform != .apple && !library.canControlPlayback && !NowSession.usesPreviewPlayback { listenToCounter(); return }
+        if library.playbackPlatform != .apple { listenToCounter(); return }
         if library.canControlPlayback { library.togglePlayback() }
         else if NowSession.usesPreviewPlayback { session.previewPlaying.toggle() }
         else { Task { await library.connectMusic() } }
@@ -553,26 +1143,56 @@ struct NowRootView: View {
         library.playbackPlatform != .apple && library.catalog.work(library.catalog.canonicalID(for: id)).isSong
     }
     private func bringIn(_ id: WorkID) {
+        shareImport?.cancel()
         let entity = SeedLibraryBridge.entity(for: id, in: library)
         library.visit(id)
         session.bring(entity)
         path.removeAll()
-        selection = .now
+        collectionPath.removeAll()
+        if selection == .collection {
+            leaveWall()
+        } else {
+            transitionGen += 1
+            var quiet = Transaction(); quiet.disablesAnimations = true
+            withTransaction(quiet) {
+                wallCamera.isTransitioning = false
+                wallCamera.progress = 0
+                selection = .now
+            }
+        }
     }
     private func bringFromShare(_ text: String) {
         clipboardOffer = false; dismissedClipboardChange = UIPasteboard.general.changeCount
-        Task {
-            do { bringIn(try await library.importMusicShare(text)) }
-            catch { toast = (error as? CatalogError) == .invalidLink ? "认不出这个链接里的歌" : (error as? LocalizedError)?.errorDescription ?? "没能打开这个链接" }
+        shareImport?.cancel()
+        let platform = library.playbackPlatform
+        shareImport = Task {
+            do {
+                let id = try await library.importMusicShare(text)
+                guard !Task.isCancelled, platform == library.playbackPlatform else { return }
+                bringIn(id)
+            } catch {
+                guard !Task.isCancelled, platform == library.playbackPlatform else { return }
+                toast = (error as? CatalogError) == .invalidLink ? "认不出这个链接里的歌" : (error as? LocalizedError)?.errorDescription ?? "没能打开这个链接"
+            }
         }
     }
     private func listenToCounter() {
-        guard session.holdsRecord else { openSearchField(); return }
+        guard session.entity.kind.isMusic, session.holdsRecord || session.isWelcomeCase else { openSearchField(); return }
         library.listen(library.catalog.canonicalID(for: SeedLibraryBridge.workID(session.entityID)))
     }
+    /// In-place search on 唱片墙: switches to the wall and opens its native inline search overlay.
     private func openSearchField() {
-        selection = .search
-        if searchPath.isEmpty { searchFocusRequest += 1 } else { searchPath.removeAll(); searchFocusRequest += 1 }
+        transitionGen += 1
+        collectionPath.removeAll()
+        if selection != .collection {
+            var quiet = Transaction(); quiet.disablesAnimations = true
+            withTransaction(quiet) {
+                wallCamera.isTransitioning = false
+                wallCamera.progress = 1
+                selection = .collection
+            }
+        }
+        searchFocusRequest += 1
     }
     /// Only asks whether the clipboard holds a web link (no paste prompt). The
     /// paste itself happens through PasteButton, and a dismissed link stays quiet.
@@ -599,7 +1219,7 @@ struct NowRootView: View {
         do {
             let alreadySaved = SeedLibraryBridge.saved(entity, in: library)
             try SeedLibraryBridge.save(entity, into: library)
-            let active = selection == .search ? searchPath : selection == .collection ? collectionPath : path
+            let active = activePath
             let origin: String?
             switch active.last {
             case .entity(let id, _, _):
@@ -608,15 +1228,19 @@ struct NowRootView: View {
                     switch active.dropLast().last {
                     case .entity(let parent, _, _): origin = parent
                     case .graph(let root, _, _): origin = RelationTrailStore().load(root: root)?.nodes[id]?.via
-                    case nil: origin = selection == .now && session.entityID != id ? session.entityID : nil
+                    case .level(_, let trail): origin = trail.last
+                    case .search: origin = nil
+                    case nil: origin = booklet?.root ?? (selection == .now && session.entityID != id ? session.entityID : nil)
                     }
                 }
             case .graph(let root, _, _): origin = RelationTrailStore().load(root: root)?.nodes[entity.id]?.via
-            case nil: origin = session.entityID == entity.id ? nil : session.entityID
+            case .level(_, let trail): origin = trail.last == entity.id ? trail.dropLast().last : trail.last
+            case .search: origin = nil
+            case nil: origin = booklet != nil ? nil : session.entityID == entity.id ? nil : session.entityID
             }
             if let origin { library.recordCollectionOrigin(SeedLibraryBridge.workID(entity.id), from: origin) }
             if let error = library.persistenceError { toast = error; return }
-            if entity.kind.isMusic && !alreadySaved {
+            if entity.kind.isMusic && !alreadySaved && booklet == nil {
                 let target = CollectionTabTarget.resolve()
                 collectionArrival = CollectionArrival(entity: entity, origin: objectFrames[entity.id] ?? .zero, target: target)
                 #if DEBUG
@@ -626,7 +1250,7 @@ struct NowRootView: View {
                 savedToast = "已收藏《\(SongTitlePresentation(entity.title).title)》"
                 toast = nil
             } else {
-                toast = entity.kind.isMusic ? "已收藏《\(SongTitlePresentation(entity.title).title)》" : "《\(entity.title)》已放进\(WorkVerb.save(entity.kind) ?? "想看")"
+                toast = "已收藏《\(SongTitlePresentation(entity.title).title)》"
             }
         } catch { toast = library.catalog.storageError }
     }
@@ -671,5 +1295,180 @@ private struct SwitchPrompt: View {
         .accessibilityLabel("正在播放《\(entity.title)》")
         .accessibilityHint("回到这首")
         .accessibilityIdentifier("accept-track-switch")
+    }
+}
+
+/// The sleeve the walk grew out of, when it is on screen; a plain cover otherwise.
+private struct BookletZoom: ViewModifier {
+    let source: String?
+    let namespace: Namespace.ID
+    func body(content: Content) -> some View {
+        if let source { content.navigationTransition(.zoom(sourceID: source, in: namespace)) } else { content }
+    }
+}
+
+private struct DockRoom: ViewModifier {
+    let safeBottom: CGFloat
+    func body(content: Content) -> some View {
+        content
+            .toolbar(.hidden, for: .tabBar)
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                Color.clear.frame(height: ShopDock<EmptyView>.contentInset(safeBottom: safeBottom)).allowsHitTesting(false)
+            }
+    }
+}
+
+private struct ClueDockMotion: AnimatableModifier {
+    nonisolated var c: CGFloat
+    nonisolated var animatableData: CGFloat { get { c } set { c = newValue } }
+    func body(content:Content) -> some View {
+        let state = ShopLayerState(e:0,c:c,p2:0)
+        content.offset(y:state.dockOffset).opacity(state.dockOpacity)
+    }
+}
+
+private struct StageToolbarGlyph: View {
+    let icon: String
+    let delay: Double
+    @State private var displayed: String
+    @State private var scale: CGFloat = 1
+    @State private var opacity: Double = 1
+    @State private var generation = 0
+
+    init(icon: String, delay: Double) {
+        self.icon = icon
+        self.delay = delay
+        _displayed = State(initialValue: icon)
+    }
+
+    private var previewOpacity: CGFloat? {
+        WorldReview.number("k").map { k in
+            k < 0.38 ? 1 - smoothstep(0, 0.38, k) : smoothstep(0, 0.35, (k - 0.38) / 0.62)
+        }
+    }
+    private var previewScale: CGFloat? {
+        WorldReview.number("k").map { k in
+            if k < 0.38 { return 1 - 0.5 * smoothstep(0, 0.38, k) }
+            let t = min(1, (k - 0.38) / 0.62)
+            return 0.5 + 0.5 * (1 - pow(1 - t, 3) + sin(t * .pi) * 0.06)
+        }
+    }
+    var body: some View {
+        Group {
+            if displayed == "trail" { TrailMark(size: 19) }
+            else { Image(systemName: displayed).font(.system(size: 19)) }
+        }
+        .id(displayed)
+        .transition(.asymmetric(insertion: .identity, removal: .opacity))
+        .scaleEffect(previewScale ?? scale).opacity(previewOpacity ?? opacity)
+        .frame(width: 28, height: 28)
+        .onChange(of: icon) { _, next in
+            generation += 1
+            let token = generation
+            withAnimation(.easeIn(duration: 0.114).delay(delay), completionCriteria: .logicallyComplete) {
+                scale = 0.5
+                opacity = 0
+            } completion: {
+                guard generation == token else { return }
+                var transaction = Transaction()
+                transaction.disablesAnimations = true
+                withTransaction(transaction) { displayed = next }
+                withAnimation(.spring(duration: 0.19, bounce: 0.25)) { scale = 1 }
+                withAnimation(.easeOut(duration: 0.19 * 0.35)) { opacity = 1 }
+            }
+        }
+    }
+}
+
+private struct WallSearchField: View {
+    @Bindable var camera: WallCamera
+    @FocusState private var focused: Bool
+    var body: some View {
+        TextField("", text: $camera.searchText, prompt: Text("歌名、歌手或音乐链接").foregroundStyle(.white.opacity(0.6)))
+            .font(.system(size: 15.5)).foregroundStyle(.white).focused($focused).submitLabel(.search)
+            .onSubmit { camera.searchSubmitTick += 1 }
+            .onChange(of: camera.searchFocusTick) { _, _ in focused = true }
+            .accessibilityIdentifier("wall-inline-search-field")
+    }
+}
+
+/// A horizontal pan anywhere on 此刻 / 唱片墙 that scrubs the camera between them. It never starts inside something that
+/// scrolls sideways (the crate, 最近听过), over a text selection, or in a direction with no tab to go to; once it starts,
+/// the vertical scroll under the finger lets go.
+struct TabSwipe: UIGestureRecognizerRepresentable {
+    /// Finger travel for the whole move (pt).
+    static let travel: CGFloat = 240
+    var allows: (_ towardWall: Bool) -> Bool
+    var began: () -> Void
+    var changed: (CGFloat) -> Void
+    var ended: (_ dx: CGFloat, _ vx: CGFloat, _ cancelled: Bool) -> Void
+
+    func makeCoordinator(converter: CoordinateSpaceConverter) -> Coordinator { Coordinator(self) }
+    func makeUIGestureRecognizer(context: Context) -> UIPanGestureRecognizer {
+        let pan = UIPanGestureRecognizer()
+        pan.maximumNumberOfTouches = 1
+        pan.delegate = context.coordinator
+        return pan
+    }
+    func updateUIGestureRecognizer(_ recognizer: UIPanGestureRecognizer, context: Context) { context.coordinator.parent = self }
+    func handleUIGestureRecognizerAction(_ recognizer: UIPanGestureRecognizer, context: Context) {
+        let parent = context.coordinator.parent
+        let dx = recognizer.translation(in: nil).x, vx = recognizer.velocity(in: nil).x
+        switch recognizer.state {
+        case .began:
+            context.coordinator.releaseScrolling()
+            parent.began(); parent.changed(dx)
+        case .changed: parent.changed(dx)
+        case .ended: parent.ended(dx, vx, false)
+        case .cancelled, .failed: parent.ended(dx, vx, true)
+        default: break
+        }
+    }
+
+    final class Coordinator: NSObject, UIGestureRecognizerDelegate {
+        var parent: TabSwipe
+        weak var touched: UIView?
+        init(_ parent: TabSwipe) { self.parent = parent }
+        func gestureRecognizer(_ recognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+            touched = touch.view
+            return true
+        }
+        func gestureRecognizerShouldBegin(_ recognizer: UIGestureRecognizer) -> Bool {
+            guard let pan = recognizer as? UIPanGestureRecognizer else { return false }
+            let t = pan.translation(in: nil), v = pan.velocity(in: nil)
+            let x = abs(t.x) > 2 ? t.x : v.x, y = abs(t.x) > 2 ? t.y : v.y
+            guard x != 0, abs(x) > 1.4 * abs(y) else { return false }
+            var view = touched
+            while let current = view {
+                if let text = current as? UITextView, text.selectedRange.length > 0 { return false }
+                if let scroll = current as? UIScrollView, scroll.isScrollEnabled,
+                   scroll.contentSize.width > scroll.bounds.width + 1 { return false }
+                view = current.superview
+            }
+            return parent.allows(x < 0)
+        }
+        func gestureRecognizer(_ recognizer: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool { true }
+        /// The wall's vertical scroll may have started on the first few points of the swipe; let it go.
+        func releaseScrolling() {
+            var view = touched
+            while let current = view {
+                if let scroll = current as? UIScrollView {
+                    scroll.panGestureRecognizer.isEnabled = false
+                    scroll.panGestureRecognizer.isEnabled = true
+                }
+                view = current.superview
+            }
+        }
+    }
+}
+
+/// The shadow a sheet of paper casts on the wall above its top edge (stands in for `.shadow(radius: 13, y: -10)`,
+/// fixed, so a rising sheet costs no offscreen pass).
+struct PaperEdgeShadow: View {
+    static let height: CGFloat = 30
+    var body: some View {
+        LinearGradient(stops: [.init(color: .black.opacity(0), location: 0), .init(color: .black.opacity(0.10), location: 0.45),
+                               .init(color: .black.opacity(0.30), location: 1)], startPoint: .top, endPoint: .bottom)
+            .frame(height: Self.height).allowsHitTesting(false).accessibilityHidden(true)
     }
 }

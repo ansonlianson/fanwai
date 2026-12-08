@@ -25,7 +25,8 @@
       <h1>番外</h1>
       <p class="line">听歌的时候，<br>翻出这首歌背后的故事。</p>
       <p class="what">在 Apple Music 放一首歌，番外去找它的来历，还有和它有关的电影、动画、游戏、原曲和翻唱。每段故事都带着出处，点开就能看原文。</p>
-      <a class="install" href="https://testflight.apple.com/join/TBykrw6v">在 TestFlight 安装</a><p class="where">需要 iPhone 和 iOS 27。公开测试当前提供 0.5.40（60）。</p>
+      <a class="install" href="#waitlist">申请测试</a>
+      <p class="where">需要 iPhone 和 iOS 27。内测版通过 TestFlight 发放。</p>
     </div>
     <figure class="shot">
       <img src="assets/shot-rydeen.jpg" width="718" height="1560" alt="番外的「此刻」页：架子上是正在播放的《RYDEEN》，下面是它的故事——原曲出自 Yellow Magic Orchestra，后来改编成行进乐版本；再往下是唱片箱里的相关作品。">
@@ -52,25 +53,86 @@
   <section>
     <h2>开始用</h2>
     <ol class="steps">
-      <li><div><b>在 TestFlight 里安装番外</b><span>通过本页的 TestFlight 链接加入测试。</span></div></li>
+      <li><div><b>申请测试</b><span>在<a href="#waitlist">下面</a>留下称呼和邮箱。通过后，TestFlight 邀请会发到这个邮箱，从邀请里安装番外。</span></div></li>
       <li><div><b>选你听歌用的 App</b><span>Apple Music 会自动跟着正在播放的歌。QQ 音乐和网易云音乐：在歌曲页点「分享」，复制链接，回到番外粘贴。</span></div></li>
-      <li><div><b>接一个大模型</b><span>番外用它联网查找和写故事，目前用 DeepSeek 最完整。费用按 DeepSeek 的价格从你自己的账户扣，每查一首歌大约 ¥0.1。App 里有一步步的开通说明。</span></div></li>
-      <li><div><b>放一首歌</b><span>卡片先出来，故事要多等一会儿。</span></div></li>
+      <li><div><b>放一首歌</b><span>不用注册，也不用自己配模型。卡片先出来，故事要多等一会儿。想用自己的 DeepSeek 或 OpenAI 密钥，在「设置」→「查歌服务」里选。</span></div></li>
     </ol>
+  </section>
+
+  <section id="waitlist" class="apply">
+    <h2>申请测试</h2>
+    <p class="lede">番外还在内测。通过后，TestFlight 邀请会发到你留的邮箱。</p>
+    <form id="apply" novalidate>
+      <label for="apply-name">称呼</label>
+      <input id="apply-name" name="name" maxlength="40" autocomplete="nickname" required>
+      <label for="apply-email">邮箱（用来收 TestFlight 邀请）</label>
+      <input id="apply-email" name="email" type="email" maxlength="254" autocomplete="email" inputmode="email" spellcheck="false" required>
+      <fieldset>
+        <legend>平时用什么听歌</legend>
+        <div class="choices">
+          <label><input type="radio" name="platform" value="apple"><span>Apple Music</span></label>
+          <label><input type="radio" name="platform" value="qq"><span>QQ 音乐</span></label>
+          <label><input type="radio" name="platform" value="netease"><span>网易云音乐</span></label>
+          <label><input type="radio" name="platform" value="other"><span>其他</span></label>
+        </div>
+      </fieldset>
+      <label for="apply-note">想说的话（可不填）</label>
+      <textarea id="apply-note" name="note" rows="3" maxlength="300"></textarea>
+      <div class="send"><button class="install" type="submit">申请</button><p id="apply-status" class="status" role="status" aria-live="polite"></p></div>
+    </form>
+    <p id="apply-done" class="done" hidden>收到了。通过后会把 TestFlight 链接发到这个邮箱。</p>
   </section>
 
   <section>
     <h2>资料从哪来</h2>
     <div class="prose">
-      <p>卡片上的关系来自 Wikidata、维基百科、MusicBrainz 这些公开资料库，以及联网搜索到的网页。故事由你选的模型根据搜到的网页写成；写好后番外拿它和原文核对，对不上的不显示。</p>
+      <p>卡片上的关系来自 Wikidata、维基百科、MusicBrainz 这些公开资料库，以及联网搜索到的网页。故事由模型根据搜到的网页写成；写好后番外拿它和原文核对，对不上的不显示。</p>
       <p>番外没有账号系统，不放广告，不做统计追踪。你的收藏和浏览记录只在手机上。细节见<a href="/privacy">隐私说明</a>。</p>
-      <p>番外的源码公开在 <a href="https://github.com/ansonlianson/fanwai">GitHub</a> 上，可以看，著作权归作者所有。</p>
+      <p>番外的源码在 <a href="https://github.com/ansonlianson/fanwai">GitHub</a> 上，按 Apache-2.0 许可开放，可以拿去改，也欢迎一起改。</p>
     </div>
   </section>
 </main>
 
 <footer>
-  <div class="wrap"><a href="/privacy">隐私说明</a><a href="/support">使用和反馈</a>TestFlight 的「共享 Beta 版反馈」<span>番外 2026</span></div>
+  <div class="wrap"><a href="/privacy">隐私说明</a><a href="/support">使用和反馈</a><a href="https://fanwai.xyz/support">支持页</a><span>番外 2026</span></div>
 </footer>
+<script>
+// 申请测试: one POST to the relay. Errors say what went wrong; nothing else leaves the page.
+(function () {
+  var form = document.getElementById('apply'), status = document.getElementById('apply-status');
+  var nameField = document.getElementById('apply-name'), emailField = document.getElementById('apply-email'), noteField = document.getElementById('apply-note');
+  var button = form.querySelector('button');
+  function say(text) { status.textContent = text; }
+  form.addEventListener('submit', function (event) {
+    event.preventDefault();
+    var name = nameField.value.trim(), email = emailField.value.trim(), note = noteField.value.trim();
+    var picked = form.querySelector('input[name="platform"]:checked');
+    if (!name) { say('请填称呼'); nameField.focus(); return; }
+    if (!/^[^\s@<>()",;:]+@[^\s@<>()",;:]+\.[^\s@<>()",;:]{2,}$/.test(email)) { say('邮箱格式不对'); emailField.focus(); return; }
+    if (!picked) { say('请选平时用什么听歌'); return; }
+    button.disabled = true;
+    say('正在提交…');
+    fetch('https://api.fanwai.xyz/v1/waitlist', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: name, email: email, platform: picked.value, note: note })
+    }).then(function (res) {
+      if (res.ok) {
+        form.hidden = true;
+        document.getElementById('apply-done').hidden = false;
+        return;
+      }
+      return res.json().catch(function () { return {}; }).then(function (data) {
+        var message = data && data.error && data.error.message;
+        if (res.status === 429) say('提交太频繁，请稍后再试');
+        else if (res.status === 400 && message) say(message);
+        else say('没提交成功，请稍后再试');
+      });
+    }, function () {
+      say('没连上服务器，请稍后再试');
+    }).then(function () { button.disabled = false; });
+  });
+})();
+</script>
 </body>
 </html>

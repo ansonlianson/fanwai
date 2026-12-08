@@ -3,6 +3,11 @@ import Foundation
 enum StoryModelError: String, Error, Codable, Sendable {
     case invalidKey = "密钥无效", insufficientBalance = "余额不足", connection = "连不上", unavailableModel = "模型不可用"
 
+    case personalDailyBudget = "今日查询额度已用完"
+    case serviceBudget = "查找暂时暂停，请稍后重试"
+    /// The relay answered 426 `update_required` (0.5.68 CONTRACT): this build is too old for 番外's service.
+    case updateRequired = "请从 TestFlight 更新番外"
+
     static func classify(status: Int, data: Data) -> Self {
         // Read the provider's code for classification; never retain or surface
         // its message, which can echo a credential or an Authorization header.

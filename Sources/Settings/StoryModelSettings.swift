@@ -101,6 +101,8 @@ struct ResearchModelConfiguration: Sendable {
                     return (Data(#"{"error":{"message":"Authentication Fails","type":"authentication_error"}}"#.utf8),
                             HTTPURLResponse(url: request.url!, statusCode: 401, httpVersion: nil, headerFields: nil)!)
                 }
+                // 0.5.68 review: the service's address does not answer (「连不上 <host>」).
+                if arguments.contains("--ui-model-unreachable") { throw URLError(.cannotConnectToHost) }
                 if request.url?.path.hasSuffix("/user/balance") == true {
                     let amount = arguments.contains("--ui-balance-empty") ? "0.00" : "10.00"
                     return ok(#"{"is_available":\#(amount != "0.00"),"balance_infos":[{"currency":"CNY","total_balance":"\#(amount)","granted_balance":"0.00","topped_up_balance":"\#(amount)"}]}"#)
@@ -118,7 +120,7 @@ struct ResearchModelConfiguration: Sendable {
                     ? #"{"model":"fixture","choices":[{"message":{"content":"OK"}}]}"#
                     : #"{"data":[{"id":"deepseek-flash"},{"id":"deepseek-v4-pro"}]}"#
                 return (Data(body.utf8), HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
-            })
+            }, official: OfficialService.offered)
             // Review: a page that has a model set up (the lookup itself is replayed, never sent).
             if arguments.contains("--ui-story-model-ready") {
                 settings.selectProvider("deepseek"); settings.selectModel("deepseek-flash"); settings.saveKey("fixture-key")
@@ -129,11 +131,11 @@ struct ResearchModelConfiguration: Sendable {
             let live = arguments.contains("--ui-internal-story-live") || arguments.contains("--ui-leads-live") || arguments.contains("--ui-internal-model-preview")
             return StoryModelSettings(defaults: RelationTrailStore().defaults,
                 keychain: .init(service: "com.anson.pianwai.story-model.isolated"), pass: .shared,
-                internalAccess: live ? InternalStoryModel.access() : nil)
+                internalAccess: live ? InternalStoryModel.access() : nil, official: OfficialService.offered)
         }
         #endif
         let access = InternalStoryModel.access()
-        let settings = StoryModelSettings(pass: .shared, internalAccess: access)
+        let settings = StoryModelSettings(pass: .shared, internalAccess: access, official: OfficialService.offered)
         if access?.deepseekCredential != nil, settings.preferences.internalDeepSeekDisabled != true {
             let migrationKey = "redesign.storyModel.deepseekDefaulted.v1"
             if !UserDefaults.standard.bool(forKey: migrationKey) {
@@ -172,12 +174,18 @@ struct ResearchModelConfiguration: Sendable {
     /// The 体验码 pass, used while the reader has no service of their own.
     @ObservationIgnored private let pass: TrialAccess
     @ObservationIgnored private var modelTask: Task<Void, Never>?
+    @ObservationIgnored private var checkTask: Task<Void, Never>?
+    @ObservationIgnored private var checkedSignature: String?
+    /// 番外's own service is offered in this build (OfficialService.offered when the app made this object).
+    let official: Bool
     private static let key = "redesign.storyModel.preferences.v1"
+    private static let choiceKey = "redesign.storyModel.choice0568.v1"
 
     init(defaults: UserDefaults = .standard, keychain: StoryModelKeychain = .init(), pass: TrialAccess? = nil,
          presets: [StoryModelPreset] = StoryModelPreset.load(), http: StoryModelHTTP = .init(),
-         internalAccess: InternalStoryModel.Access? = nil) {
+         internalAccess: InternalStoryModel.Access? = nil, official: Bool = false) {
         self.defaults = defaults; self.keychain = keychain; self.http = http; self.internalAccess = internalAccess
+        self.official = official
         // Only the app's own settings object uses the reader's pass (see runtime()).
         self.pass = pass ?? .none
         // The app has no service of its own (anson 2026-11-18): every provider is one the user configures.
@@ -189,6 +197,12 @@ struct ResearchModelConfiguration: Sendable {
         // The removed built-in choice becomes the 自定义 entry seeded below.
         if preferences.providerID == "internal" { preferences.providerID = internalAccess == nil ? "" : "custom" }
         if !preferences.providerID.isEmpty, !self.presets.contains(where: { $0.id == preferences.providerID }) { preferences.providerID = "" }
+        // 0.5.68: 番外 is the default where it is offered. A key saved before 0.5.46 (ignored since) stays in the
+        // Keychain and is used again only once the reader picks that service in 查歌服务.
+        if !defaults.bool(forKey: Self.choiceKey) {
+            defaults.set(true, forKey: Self.choiceKey)
+            if official, internalAccess == nil { preferences.providerID = "" }
+        }
         seedInternalAccess()
         if preferences != stored, let data = try? JSONEncoder().encode(preferences) { defaults.set(data, forKey: Self.key) }
         refreshLocal()
@@ -227,9 +241,32 @@ struct ResearchModelConfiguration: Sendable {
         return (pass.defaultModels[preferences.providerID].map { [$0] } ?? []) + (preset?.models ?? [])
     }
     var model: String { preferences.models[preferences.providerID] ?? fallbackModels.first ?? "" }
-    /// Typed by hand when the service gave no list, or (自定义) only repeated the model already set.
-    var usesManualModel: Bool { !hasRemoteModelList || (preferences.providerID == "custom" && availableModels.count <= 1) }
+    /// Typed by hand: 其他服务 when its address gave no list (or only repeated the model already set).
+    /// DeepSeek and OpenAI fall back to the models this build knows.
+    var usesManualModel: Bool { preferences.providerID == "custom" && (!hasRemoteModelList || availableModels.count <= 1) }
+    /// The chosen service of the reader's own has a key.
     var hasKey: Bool { !maskedKey.isEmpty }
+    /// Lookups go to the reader's own service, not 番外's.
+    var usesOwnService: Bool { !preferences.providerID.isEmpty && hasKey }
+    /// What 设置 › 查歌服务 says is in use.
+    var serviceTitle: String {
+        if usesOwnService { return Self.serviceName(preferences.providerID) }
+        return official ? "番外" : "未设置"
+    }
+    static func serviceName(_ id: String) -> String {
+        switch id {
+        case "": "番外"
+        case "deepseek": "DeepSeek"
+        case "openai": "OpenAI"
+        default: "其他服务"
+        }
+    }
+    /// A key is saved for this service (其他服务: for the address now entered), whether or not it is chosen.
+    func hasSavedKey(for id: String) -> Bool {
+        guard !id.isEmpty else { return false }
+        let account = id == "custom" ? Self.customAccount(preferences.customAddress) : id
+        return (try? keychain.read(account)) != nil
+    }
     /// DeepSeek searches with its own search tool; OpenAI and 自定义 speak the Responses
     /// interface, whose web search runs inside the call. Other services need their own adapter.
     static let searchCapable: Set<String> = ["deepseek", "openai", "custom"]
@@ -257,12 +294,16 @@ struct ResearchModelConfiguration: Sendable {
         if preferences.providerID == "deepseek", preferences.internalDeepSeekDisabled != true { return internalAccess?.deepseekCredential }
         return nil
     }
-    /// The reader's own service when one is set up; else the 体验码 pass while it has lookups left.
+    /// 0.5.68 (anson 12-08): the reader's own service is back in every build, chosen in 设置 › 查歌服务.
+    /// Nothing chosen = 番外's service where the build offers it. A chosen service without a usable key
+    /// (an old preference) falls back to 番外's service rather than failing the lookup.
     func configuration(checking: Bool = false) -> ResearchModelConfiguration? {
-        own(checking: checking) ?? (checking ? nil : trial())
+        if checking { return own(checking: true) }
+        if !preferences.providerID.isEmpty, let own = own(checking: false) { return own }
+        return trial()
     }
     func prepareAccess() async {
-        guard own(checking: false) == nil else { return }
+        if !preferences.providerID.isEmpty, own(checking: false) != nil { return }
         await pass.ensureOpenAccess()
     }
     /// A pass goes through the relay with DeepSeek's small model. What it finds is filed where the reader's
@@ -345,7 +386,7 @@ struct ResearchModelConfiguration: Sendable {
     /// 2026-11-18: no ready-made list). The preset only says which one to start on.
     func refreshModels() {
         modelTask?.cancel()
-        guard let configuration = configuration() else { modelsLoading = false; return }
+        guard let configuration = own(checking: false) else { modelsLoading = false; return }
         let version = revision
         modelsLoading = true
         modelTask = Task {
@@ -354,7 +395,7 @@ struct ResearchModelConfiguration: Sendable {
             guard !Task.isCancelled, version == revision else { return }
             modelsLoading = false
             hasRemoteModelList = !values.isEmpty
-            guard !values.isEmpty else { availableModels = model.isEmpty ? [] : [model]; return }
+            guard !values.isEmpty else { availableModels = knownModels; return }
             availableModels = values
             if !values.contains(model) {
                 preferences.models[preferences.providerID] = fallbackModels.first(where: values.contains) ?? values.first
@@ -364,7 +405,7 @@ struct ResearchModelConfiguration: Sendable {
     }
     func testConnection() async {
         guard !testing else { return }
-        guard let configuration = configuration() else {
+        guard let configuration = own(checking: false) else {
             connectionResult = hasKey ? StoryModelError.unavailableModel.rawValue : StoryModelError.invalidKey.rawValue; return
         }
         let version = revision
@@ -384,7 +425,12 @@ struct ResearchModelConfiguration: Sendable {
     /// DeepSeek's own account balance (GET /user/balance), shown once after the key is in.
     /// Other services publish no balance the app can read; nil then.
     func deepSeekBalance() async -> Double? {
-        guard let configuration = configuration(), configuration.isDeepSeek else { return nil }
+        guard let configuration = own(checking: false) else { return nil }
+        return await Self.balance(configuration, http: http)
+    }
+    nonisolated static func balance(_ configuration: ResearchModelConfiguration, http: StoryModelHTTP) async -> Double? {
+        // Only the reader's own DeepSeek key, never a relay credential.
+        guard configuration.isDeepSeek, !configuration.isTrial, !TrialRelay.isPass(configuration.credential.value) else { return nil }
         var request = URLRequest(url: URL(string: "https://api.deepseek.com/user/balance")!, timeoutInterval: 15)
         request.setValue("Bearer " + configuration.credential.value, forHTTPHeaderField: "Authorization")
         request.setValue("application/json", forHTTPHeaderField: "Accept")
@@ -396,13 +442,83 @@ struct ResearchModelConfiguration: Sendable {
               let reply = try? JSONDecoder().decode(Reply.self, from: data) else { return nil }
         return reply.balance_infos.first { $0.currency == "CNY" }.flatMap { Double($0.total_balance) }
     }
+
+    // MARK: 查歌服务 › the status row (0.5.68)
+
+    /// The one line under 密钥 and 模型: checking, usable, or what is wrong and what to do.
+    enum Check: Equatable, Sendable {
+        case idle, running
+        case passed(String)
+        case failed(String)
+    }
+    private(set) var check: Check = .idle
+    /// Runs ResearchCapabilityProbe (one small call and one web search) for the chosen service, model and key.
+    /// The same configuration is not checked twice in a launch unless `force` (「再试一次」).
+    func runCheck(force: Bool = false) {
+        guard !preferences.providerID.isEmpty, hasKey else { checkTask?.cancel(); check = .idle; return }
+        guard let configuration = own(checking: false) else {
+            checkTask?.cancel(); checkedSignature = nil
+            check = .failed(preferences.providerID == "custom" ? "地址不对，要以 https:// 开头。" : Self.problem(.unavailableModel, host: ""))
+            return
+        }
+        let signature = [preferences.providerID, configuration.endpoint.baseURL, configuration.endpoint.model, maskedKey].joined(separator: "|")
+        if !force, signature == checkedSignature, check != .idle { return }
+        checkTask?.cancel()
+        checkedSignature = signature
+        check = .running
+        let version = revision, http = self.http
+        checkTask = Task {
+            let outcome = await Self.verify(configuration, http: http)
+            guard !Task.isCancelled, version == revision else { return }
+            check = outcome
+        }
+    }
+    nonisolated static func verify(_ configuration: ResearchModelConfiguration, http: StoryModelHTTP) async -> Check {
+        let host = URL(string: configuration.endpoint.baseURL)?.host ?? configuration.endpoint.baseURL
+        do {
+            let result = try await ResearchCapabilityProbe.check(configuration)
+            guard result == .available else { return .failed("这个模型不能联网搜索，换一个模型。") }
+            if let balance = await balance(configuration, http: http) {
+                return .passed("能用，联网搜索正常。余额 ¥" + String(format: "%.2f", balance))
+            }
+            return .passed("能用，联网搜索正常。")
+        } catch let error as StoryModelError {
+            return .failed(problem(error, host: host))
+        } catch {
+            return .failed(problem(.connection, host: host))
+        }
+    }
+    /// Each failure names its cause and the one thing to do about it.
+    nonisolated static func problem(_ error: StoryModelError, host: String) -> String {
+        switch error {
+        case .invalidKey: "密钥不对，去服务商后台重新复制。"
+        case .insufficientBalance: "余额不足，充值后再试。"
+        case .unavailableModel: "这个模型用不了，换一个模型。"
+        default: "连不上 \(host)。检查网络后再试。"
+        }
+    }
+    /// `sk-••••3f2a`: the key's own prefix up to its first dash, then the last four characters.
+    nonisolated static func mask(_ key: String) -> String {
+        guard key.count > 8 else { return "••••••••" }
+        let tail = String(key.suffix(4))
+        if let dash = key.firstIndex(of: "-"), key.distance(from: key.startIndex, to: dash) <= 4 {
+            return String(key[...dash]) + "••••" + tail
+        }
+        return "••••" + tail
+    }
+
+    private var knownModels: [String] {
+        var seen = Set<String>()
+        return ([model] + fallbackModels).filter { !$0.isEmpty && seen.insert($0).inserted }
+    }
     private func refreshLocal() {
         hasRemoteModelList = false; modelsLoading = false
-        availableModels = model.isEmpty ? [] : [model]
-        maskedKey = credential == nil ? "" : "••••••••"
+        availableModels = knownModels
+        maskedKey = credential.map { Self.mask($0.value) } ?? ""
     }
     private func changed() {
         revision += 1; connectionResult = nil; probeResult = nil; connectionError = nil
+        checkTask?.cancel(); check = .idle; checkedSignature = nil
         if let data = try? JSONEncoder().encode(preferences) { defaults.set(data, forKey: Self.key) }
     }
 }

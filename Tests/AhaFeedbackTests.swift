@@ -78,6 +78,47 @@ import XCTest
         XCTAssertEqual(research.state(subject.id), .failed)
     }
 
+    func testPausedRelayCanRetryAndCannotBeMistakenForANetworkFailure() async throws {
+        let address = URL(string: TrialAccess.relay)!
+        let body = Data(#"{"error":{"type":"service_budget"}}"#.utf8)
+        XCTAssertNoThrow(try TrialRelay.checkBudget(body, status: 502, url: address))
+        XCTAssertNoThrow(try TrialRelay.checkBudget(body, status: 503, url: URL(string: "https://example.org")))
+        let (research, jobs, subject, library) = try setting { _ in
+            try TrialRelay.checkBudget(body, status: 503, url: address)
+            return .init(leads: [], story: nil)
+        }
+        await research.load(subject, library: library)
+        let job = try XCTUnwrap(jobs.values[subject.id])
+        XCTAssertEqual(job.failure, .serviceBudget)
+        XCTAssertFalse(LeadResearch.lostConnection(StoryModelError.serviceBudget))
+        await research.load(subject, library: library)
+        XCTAssertNotEqual(jobs.values[subject.id]?.run, job.run)
+    }
+
+    func testPersonalAllowanceRoutesToAuthorOnlyForTheOfficialRelay() async throws {
+        let body = Data(#"{"error":{"type":"personal_daily_budget"}}"#.utf8)
+        XCTAssertNoThrow(try TrialRelay.checkBudget(body, status: 429, url: URL(string: "https://example.org")))
+        let (research, jobs, subject, library) = try setting { _ in
+            try TrialRelay.checkBudget(body, status: 429, url: URL(string: TrialAccess.relay))
+            return .init(leads: [], story: nil)
+        }
+        await research.load(subject, library: library)
+        XCTAssertEqual(jobs.values[subject.id]?.failure, .personalDailyBudget)
+        XCTAssertEqual(jobs.values[subject.id]?.failure?.line(provider: ""), "今日查询额度已用完，请联系作者")
+    }
+
+    func testOptInLiveSongIntroductionDuringRelayPause() async throws {
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        guard FileManager.default.fileExists(atPath: root.appendingPathComponent("check-live-song").path) else { throw XCTSkip("Live TestFlight feedback check") }
+        let subject = LeadSubject(id: "lookup:live-yoasobi", kind: .song, title: "セブンティーン", creator: "YOASOBI", album: "")
+        let found = await WikipediaMaterials.songIntroduction(subject)
+        let intro = try XCTUnwrap(found)
+        XCTAssertEqual(intro.entityID, subject.id)
+        XCTAssertTrue(intro.body.localizedCaseInsensitiveContains(subject.creator))
+        XCTAssertTrue(intro.source.url.contains(".wikipedia.org/wiki/"))
+        print("Live song introduction: " + intro.source.url + " (" + String(intro.body.count) + " characters)")
+    }
+
     func testSoundingAlikeIsNotWhereASongComesFrom() throws {
         let packet = ResearchMaterialPacket(topic: .init(id: "apple:song:1", title: "プラネタリウム", creator: "大塚 愛", album: "LOVE COOK", layer: "recording"),
             queries: [], sources: [ResearchSource(id: "S1", url: "https://example.org/1", title: "プラネタリウム", publisher: "Example",

@@ -9,6 +9,17 @@ import Foundation
         return ["合唱", "对唱", "合作", "客串", "原唱", "演唱", "主演", "导演", "原作", "作者"].contains(where: { label.contains($0) })
     }
 
+    /// Internal catalog provenance strings (e.g. "trackId · cn", "collectionId · jp") are
+    /// diagnostic metadata and must never surface in user-facing relation subtitles.
+    nonisolated static func userFacingDetail(_ raw: String, sourceTitle: String) -> String {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return "" }
+        if ["iTunes", "Apple Music"].contains(sourceTitle) { return "" }
+        if trimmed.range(of: #"(?i)^(?:trackId|collectionId|artistId|songId|albumId)\s*[·•:\-]"#, options: .regularExpression) != nil { return "" }
+        if ["tracks", "albums", "artists"].contains(trimmed.lowercased()) { return "" }
+        return trimmed
+    }
+
     static func sameTitle(_ a: Work, _ b: Work) -> Bool {
         func names(_ work: Work) -> Set<String> {
             Set(([work.title, work.discovery?.canonicalTitle ?? ""] + (work.discovery?.aliases ?? []))
@@ -138,6 +149,10 @@ import Foundation
         return ordered.compactMap { visit -> Lead? in
             let work = catalog.work(visit.id)
             if structural.contains(visit.id) || work.isAlbum { return nil }
+            // 0.5.50 (anson 12-01: 「如果说算法规则没有办法真正找到youtube上的改编，就先去掉吧别在这里凑数了」):
+            // someone else's arrangement or cover video is found by chance, not by a rule — it stays out;
+            // the song's own videos stay in.
+            if !PublicCrateInventory.shows(visit.edge, other: work) { return nil }
             if let identity = work.discovery, screens.contains(identity.layer) {
                 let keys = identity.nameKeys.union([LeadMatch.norm(work.title)]).filter { $0.count >= 2 }
                 if shown.contains(where: { $0.0 == identity.layer && !$0.1.isDisjoint(with: keys) }) { return nil }
@@ -167,7 +182,8 @@ import Foundation
             // A cover found after the card went up lives on the catalogue record (LeadResearch.fillCovers).
             if lead.art.isEmpty { lead.art = work.art }
             lead.label = DiscoveryPathPresentation.label(visit.edge, path: visit.path, facts: facts, catalog: catalog)
-            let fact = visit.edge.source.detail.components(separatedBy: "\n").first ?? ""
+            let rawFact = visit.edge.source.detail.components(separatedBy: "\n").first ?? ""
+            let fact = Self.userFacingDetail(rawFact, sourceTitle: visit.edge.source.title)
             lead.why = fact.isEmpty ? "" : visit.path.count > 2 ? DiscoveryPathPresentation.quoted(catalog.work(visit.previous).title) + " · " + fact : fact
             lead.path = visit.path.map(\.rawValue)
             lead.url = visit.edge.source.url
@@ -204,7 +220,7 @@ import Foundation
                 let same = sameTitle(source, work)
                 result[key] = .init(title: same ? "乐曲" : work.title, detail: composer.isEmpty ? nil : same ? composer : "乐曲 · " + composer)
             } else if work.isPerson, source.creatorIDs.count == 1, source.creatorIDs.contains(work.id) {
-                result[key] = .init(title: DiscoveryRecordingIdentity.creditKeys(source.creator).count == 1 ? source.creator : work.title, detail: "艺人")
+                result[key] = .init(title: DiscoveryRecordingIdentity.creditKeys(source.creator).count == 1 ? source.creator : work.title, detail: "音乐人")
             } else if work.discovery?.layer == .movement {
                 result[key] = .init(title: DiscoveryPathPresentation.coverTitle(work), detail: work.creator)
             } else if (names[LeadMatch.norm(work.title)]?.count ?? 0) > 1 {

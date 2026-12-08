@@ -1,5 +1,25 @@
 import Foundation
 
+/// Someone's words the story quotes (anson 12-01: 「既想看到原话，也想看到原话的翻译」). The story
+/// prints the Chinese translation in quotation marks; the original, checked against the source page,
+/// is one tap away. At most one quote per story is `golden`: the line the story turns on, shown as its
+/// own block and on the share card — only when the source really has such a line
+/// (「别最后弄成每个故事都强行弄出金句」).
+struct StoryQuote: Codable, Hashable, Sendable {
+    /// As printed inside the quotation marks in the story.
+    var translation: String
+    /// Verbatim from the source page.
+    var original: String
+    var speaker: String
+    var golden: Bool? = nil
+    /// A lyric line rather than something said.
+    var lyric: Bool? = nil
+    var sourceTitle: String? = nil
+    var sourceURL: String? = nil
+    var isGolden: Bool { golden == true }
+    var isLyric: Bool { lyric == true }
+}
+
 /// The single story payload used by preset content, the catalog and R4's cache.
 /// Legacy link annotations remain metadata; they are not a second story model.
 struct Story: Codable, Identifiable, Equatable, Sendable {
@@ -14,31 +34,37 @@ struct Story: Codable, Identifiable, Equatable, Sendable {
     let additionalSources: [Source]?
     /// Literal person/work names. Unresolved names open an explicit search, never a guessed ID.
     let mentions: [String]?
+    /// Quoted words with their originals (0.5.48).
+    var quotes: [StoryQuote]? = nil
 
     var workID: WorkID { WorkID(rawValue: entityID)! } // Validated by both initializers.
     var sourceTitle: String { source.title }
     var sourceURL: URL? { source.url.isEmpty ? nil : URL(string: source.url) }
+    var golden: StoryQuote? { quotes?.first(where: \.isGolden) }
 
     init(id: String, entityID: String, title: String, body: String,
          relatedEntityIDs: [String] = [], source: Source, score: Double = 0,
-         entityLinks: [String: WorkID] = [:], additionalSources: [Source]? = nil, mentions: [String]? = nil) {
+         entityLinks: [String: WorkID] = [:], additionalSources: [Source]? = nil, mentions: [String]? = nil,
+         quotes: [StoryQuote]? = nil) {
         precondition(WorkID(rawValue: entityID) != nil)
         self.id = id; self.entityID = entityID; self.title = title; self.body = body
         self.relatedEntityIDs = relatedEntityIDs; self.source = source; self.score = score
         self.entityLinks = entityLinks; self.additionalSources = additionalSources; self.mentions = mentions
+        self.quotes = quotes?.isEmpty == true ? nil : quotes
     }
 
     /// Existing catalog call sites keep their typed work identity.
     init(id: String, workID: WorkID, title: String, body: String,
          entityLinks: [String: WorkID], source: Source, additionalSources: [Source]? = nil,
-         relatedEntityIDs: [String]? = nil, score: Double = 0, mentions: [String]? = nil) {
+         relatedEntityIDs: [String]? = nil, score: Double = 0, mentions: [String]? = nil, quotes: [StoryQuote]? = nil) {
         self.init(id: id, entityID: workID.rawValue, title: title, body: body,
                   relatedEntityIDs: relatedEntityIDs ?? Array(Set(entityLinks.values.map(\.rawValue))).sorted(),
-                  source: source, score: score, entityLinks: entityLinks, additionalSources: additionalSources, mentions: mentions)
+                  source: source, score: score, entityLinks: entityLinks, additionalSources: additionalSources, mentions: mentions,
+                  quotes: quotes)
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, entityID, workID, title, body, relatedEntityIDs, source, score, entityLinks, additionalSources, mentions
+        case id, entityID, workID, title, body, relatedEntityIDs, source, score, entityLinks, additionalSources, mentions, quotes
     }
     init(from decoder: Decoder) throws { try self.init(from: decoder, boundEntityID: nil) }
 
@@ -59,7 +85,8 @@ struct Story: Codable, Identifiable, Equatable, Sendable {
                   source: try c.decodeIfPresent(Source.self, forKey: .source) ?? Source(title: "", url: ""),
                   score: try c.decodeIfPresent(Double.self, forKey: .score) ?? 0,
                   entityLinks: links, additionalSources: try c.decodeIfPresent([Source].self, forKey: .additionalSources),
-                  mentions: try c.decodeIfPresent([String].self, forKey: .mentions))
+                  mentions: try c.decodeIfPresent([String].self, forKey: .mentions),
+                  quotes: try c.decodeIfPresent([StoryQuote].self, forKey: .quotes))
     }
     func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
@@ -69,6 +96,7 @@ struct Story: Codable, Identifiable, Equatable, Sendable {
         try c.encode(score, forKey: .score); try c.encode(entityLinks, forKey: .entityLinks)
         try c.encodeIfPresent(additionalSources, forKey: .additionalSources)
         try c.encodeIfPresent(mentions, forKey: .mentions)
+        try c.encodeIfPresent(quotes, forKey: .quotes)
     }
 }
 

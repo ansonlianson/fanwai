@@ -1,5 +1,7 @@
 import SwiftUI
 
+/// Relation map v2 (0.5.45, anson 11-30): one work in the middle, what touches it directly around
+/// it in fixed places, the way back on the left. Tapping a neighbor walks to it.
 struct RelationMapView: View {
     let root: String
     let initialFocus: String
@@ -16,32 +18,15 @@ struct RelationMapView: View {
     @Environment(LeadResearch.self) private var research
     @Environment(\.playbackTop) private var playbackTop
     @State private var map: RelationMapModel
-    /// Per-frame gesture bookkeeping. A reference that SwiftUI does not observe: a pan or
-    /// pinch writes it every frame without re-evaluating this view (the card, breadcrumbs,
-    /// toolbar). Only `MapCameraCanvas` redraws, and only its transform (0.5.8).
+    /// Per-frame gesture bookkeeping, deliberately not observed (a pan or pinch re-evaluates only
+    /// the camera transform).
     @State private var interaction = MapInteraction()
-    /// The live camera scale, read only by the map's labels (so they resize continuously).
     @State private var zoom = MapZoom()
-    /// A restored trail keeps the camera it was left with; the card's layout
-    /// (which grows as its sentence and pages arrive) must not re-fit it.
-    @State private var keepRestoredCamera = false
-    /// When a finger last moved or pinched the map, and when a node was last chosen. A node's
-    /// tap that lands with a pinch is not a choice, and once the user has moved the camera
-    /// themselves, late arrivals (research, the card's new height) no longer re-fit it.
-    @State private var focusedAt = Date.distantPast
-    private var userTookCamera: Bool { interaction.touchedAt > focusedAt }
     private var canonicalMapSignature: [String] {
         map.order.map { library.catalog.canonicalID(for: SeedLibraryBridge.workID($0)).rawValue }
     }
-    @State private var positions: [String: CGPoint] = [:]
-    @State private var born = Set<String>()
-    @State private var drawn = Set<String>()
-    @State private var hiddenMeetEdges = Set<String>()
-    @State private var pings: [String: Int] = [:]
-    @State private var meetEdge: RelationMapModel.Edge?
     @State private var cardID: String
     @State private var cardSwap = false
-    @State private var lastExpansion: [String: Any] = [:]
     @State private var listMode = false
     @State private var listRoot: String
     @State private var started = false
@@ -56,9 +41,13 @@ struct RelationMapView: View {
     /// Why the selected work is on the map: its sentence from the page it was found on.
     @State private var cardLead: Lead?
     @State private var cardLeadFor: String?
+    /// What is drawn around the focus, computed when the reader walks (synchronously, so the walk
+    /// animates in one transaction) and refreshed, throttled, when research adds facts.
+    @State private var neighbors: [FocusNeighbor] = []
+    @State private var stageEntities: [String: SeedGraph.Entity] = [:]
+    @State private var neighborsFocus = ""
     private let store = RelationTrailStore()
     private var isDynamic: Bool { !SeedNowContent.contains(root) || RecordShopArtReview.current != nil }
-    private var graph: SeedGraph { isDynamic ? PublicCrateInventory.leadGraph(root: root, expanding: map.order, library: library) : SeedNowContent.connectionGraph }
     private func entity(_ id: String) -> SeedGraph.Entity? { Self.lookup(id, dynamic: isDynamic, library: library) }
     @MainActor static func lookup(_ id: String, dynamic: Bool, library: Library) -> SeedGraph.Entity? {
         if !dynamic { return SeedNowContent.entity(id) }
@@ -69,17 +58,22 @@ struct RelationMapView: View {
                      artworkAsset: value.artworkAsset, fallbackGlyph: value.fallbackGlyph, hook: "", actions: value.actions)
     }
     private var palette: ArtworkPalette { .asset(entity(root)?.artworkAsset) }
-    private let cameraAnimation = Animation.timingCurve(0.25, 0.85, 0.3, 1, duration: 0.7)
+    private var walkAnimation: Animation? {
+        reduceMotion ? .easeOut(duration: 0.2) : .spring(response: 0.46, dampingFraction: 0.86)
+    }
 
     init(root: String, initialFocus: String, initiallyListing: Bool = false, queuedIDs: Set<String> = [], savedIDs: Set<String> = [],
          onEntity: @escaping (String) -> Void, onNext: @escaping (SeedGraph.Entity) -> Void,
          onSave: @escaping (SeedGraph.Entity) -> Void) {
         self.root = root; self.initialFocus = initialFocus; self.queuedIDs = queuedIDs; self.savedIDs = savedIDs
         self.onEntity = onEntity; self.onNext = onNext; self.onSave = onSave
-        let saved = RelationTrailStore().load(root: root)
-        let state = saved ?? RelationMapModel(root: root)
-        _keepRestoredCamera = State(initialValue: saved?.nodes[root]?.expanded == true && saved?.pendingFocusFit != true)
-        _map = State(initialValue: state); _cardID = State(initialValue: state.focus); _listRoot = State(initialValue: initiallyListing ? initialFocus : root)
+        var state = RelationTrailStore().load(root: root) ?? RelationMapModel(root: root)
+        // Every visit starts at the page's own work (or the one it was opened for); the trail
+        // stays saved for 收藏, but the picture is not a leftover of the last visit.
+        state.setFocus(root)
+        state.camera = MapCamera()
+        _map = State(initialValue: state); _cardID = State(initialValue: root)
+        _listRoot = State(initialValue: initiallyListing ? initialFocus : root)
         _listMode = State(initialValue: initiallyListing)
     }
 
@@ -98,19 +92,16 @@ struct RelationMapView: View {
                         bottomScrim
                         focusCard(entity).padding(.horizontal, 12)
                             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
-                                cardHeight = height
-                                // A restored trail keeps its camera until the user chooses a work
-                                // or moves the map; the card filling in later must not re-fit it.
-                                if keepRestoredCamera { return }
-                                if userTookCamera { return }
-                                fit(isDynamic ? map.order : map.focusNeighborhood, size: geometry.size)
+                                // Only a real change moves the stage (a line of text arriving), not every pixel.
+                                guard abs(height - cardHeight) > 6 else { return }
+                                withAnimation(cardHeight == 0 || reduceMotion ? nil : .easeOut(duration: 0.25)) { cardHeight = height }
                             }
                             .frame(maxHeight: .infinity, alignment: .bottom).padding(.bottom, bottomInset)
                     }
                 }
             }
             .clipped().ignoresSafeArea()
-            .task { await prepare(size: geometry.size) }
+            .task { UsageStats.shared.record(.mapOpen, ["list": listMode ? "1" : "0"]); await prepare() }
             .onGeometryChange(for: CGFloat.self) { proxy in
                 playbackTop.isFinite ? max(28, proxy.frame(in: .global).maxY-playbackTop+12)
                     : max(140, proxy.safeAreaInsets.bottom+90)
@@ -118,10 +109,7 @@ struct RelationMapView: View {
             .onChange(of: canonicalMapSignature) { _, _ in canonicalizeMap() }
         }
         .ignoresSafeArea()
-        // Keep native navigation and playback occupancy consistent with the
-        // record page. Hiding the tab bar here resized the crate during pop.
-        // Tabs and the player stay as on every other page (no jump on the way back);
-        // the focus card below is content, not a third glass panel.
+        // Keep native navigation and playback occupancy consistent with the record page.
         .toolbar(.visible, for: .navigationBar).toolbar(.visible, for: .tabBar)
         .navigationTitle("").navigationBarTitleDisplayMode(.inline).toolbarRole(.editor)
         .toolbar {
@@ -137,20 +125,40 @@ struct RelationMapView: View {
         .sheet(isPresented: Binding(get: { versionsFor != nil }, set: { if !$0 { versionsFor = nil } })) {
             if let id = versionsFor { RecordingPicker(entityID: id) }
         }
-        .sheet(item: $sharing) { SharePreview(content: $0) }
-        .onChange(of: map) { _, state in store.save(state) }
+        .sharePreview($sharing)
+        .onChange(of: map) { _, state in store.scheduleSave(state) }
+        .onChange(of: listMode) { _, listing in if listing { listRoot = map.focus } }
         .onChange(of: scenePhase) { _, phase in if phase != .active { store.save(map) } }
+        // Research landing while the map is open adds facts: redraw around the focus at most
+        // every quarter second, never once per merged batch.
+        .task(id: library.catalog.revision) {
+            guard started else { return }
+            try? await Task.sleep(for: .milliseconds(250))
+            guard !Task.isCancelled else { return }
+            refreshNeighbors(animated: true)
+        }
         .onDisappear { store.save(map); work.forEach { $0.cancel() }; work.removeAll() }
     }
 
+    /// The stage: from under the breadcrumbs to just above the card.
+    private func stageRect(_ size: CGSize) -> CGRect {
+        let top: CGFloat = 166
+        let reserve = max(cardHeight, 150) + bottomInset + 14
+        return CGRect(x: 0, y: top, width: size.width, height: max(260, size.height - reserve - top))
+    }
+
     private func canvas(size: CGSize) -> some View {
-        MapCameraCanvas(camera: map.camera, size: size, interaction: interaction, zoom: zoom,
-                        onBegin: { if keepRestoredCamera { keepRestoredCamera = false } },
-                        onCommit: { map.camera = $0 }) {
-            RelationMapContent(map: map, root: root, isDynamic: isDynamic, positions: positions, born: born, drawn: drawn,
-                               hiddenMeetEdges: hiddenMeetEdges, pings: pings, palette: palette, reduceMotion: reduceMotion,
-                               onTap: { tap($0, size: size) }, onMounted: { await mounted($0) })
-            .equatable()
+        let focus = map.focus
+        let shown = neighborsFocus == focus ? neighbors : []
+        return MapCameraCanvas(camera: map.camera, size: size, interaction: interaction, zoom: zoom,
+                               onBegin: {}, onCommit: { camera, animated in
+                                   withAnimation(animated && !reduceMotion ? .spring(response: 0.4, dampingFraction: 0.9) : nil) { map.camera = camera }
+                               }) {
+            RelationFocusStage(focus: focus, origin: map.nodes[focus]?.via, neighbors: shown, entities: stageEntities,
+                               focusSubtitle: stageEntities[focus].map(identity) ?? "",
+                               geometry: FocusGeometry(rect: stageRect(size)), reduceMotion: reduceMotion,
+                               onTap: { tap($0) }, onPile: { listRoot = map.focus; listMode = true })
+                .equatable()
         }
         .environment(zoom)
         .accessibilityElement(children: .contain).accessibilityIdentifier("relation-canvas")
@@ -163,43 +171,23 @@ struct RelationMapView: View {
             Task { await WorkArtworkStore.shared.loadAppleArtist(String(work.id.rawValue.dropFirst("apple:artist:".count))) }
         }
     }
-    private func mounted(_ id: String) async {
-        loadPhoto(id)
-        if isDynamic, research.reports[id] != nil { map.freezeSelection(id, graph: graph) }
-        // Start only once this node has actually mounted.
-        // A model insertion can precede the first drawn frame.
-        guard born.contains(id) else { return }
-        let index = map.order.filter { born.contains($0) }.firstIndex(of: id) ?? 0
-        try? await Task.sleep(for: .milliseconds(30+index*55))
-        guard !Task.isCancelled, let destination = map.nodes[id]?.position else { return }
-        withAnimation(reduceMotion ? .easeOut(duration: 0.2) : .spring(response: 0.62, dampingFraction: 0.8)) {
-            positions[id] = destination; born.remove(id)
-        }
-    }
 
     private var mapAccessibilityValue: String {
         #if DEBUG
-        if ProcessInfo.processInfo.arguments.contains("--ui-network=real-relations"),
-           let data = try? JSONEncoder().encode(map),
-           var value = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
-            value["rendering"] = ["born": Array(born), "positions": positions.mapValues { [$0.x, $0.y] },
-                                  "cancelledTasks": work.filter(\.isCancelled).count]
-            let snapshot = graph
-            value["lastExpansion"] = lastExpansion
-            value["badges"] = Dictionary(uniqueKeysWithValues: map.order.map { ($0, displayedPending($0, graph: snapshot)) })
-            value["outgoing"] = Dictionary(uniqueKeysWithValues: map.order.map { id in
-                (id, snapshot.outgoing(from: id).map { ["to": $0.to, "label": $0.label, "via": $0.via ?? ""] })
-            })
-            value["objects"] = Dictionary(uniqueKeysWithValues: map.order.compactMap { id -> (String, [CGFloat])? in
-                guard let entity = entity(id) else { return nil }
-                let scale: CGFloat = id == root && entity.kind.isMusic ? 104/64 : 1
-                let size = PhysicalObject.baseSize(for: entity.kind)
-                return (id, [size.width*scale, size.height*scale])
-            })
-            return String(decoding: (try? JSONSerialization.data(withJSONObject: value)) ?? data, as: UTF8.self)
+        if ProcessInfo.processInfo.arguments.contains("--ui-map-json") {
+            let layout = FocusLayout.make(neighbors, origin: map.nodes[map.focus]?.via)
+            let value: [String: Any] = [
+                "root": root, "focus": map.focus, "origin": map.nodes[map.focus]?.via ?? "",
+                "path": map.focusPath,
+                "neighbors": neighbors.map { ["id": $0.id, "label": $0.label, "sector": "\($0.sector)",
+                                              "cell": layout.cells[$0.id]?.rawValue ?? "", "more": $0.more] },
+                "hidden": layout.hidden
+            ]
+            if let data = try? JSONSerialization.data(withJSONObject: value) { return String(decoding: data, as: UTF8.self) }
         }
         #endif
-        return "\(map.nodes.count) 件，缩放 \(Int(map.camera.scale*100))%"
+        let title = entity(map.focus)?.title ?? ""
+        return "\(title)，\(neighbors.count) 件相关"
     }
 
     private func breadcrumbs(size: CGSize) -> some View {
@@ -208,7 +196,7 @@ struct RelationMapView: View {
                 HStack(spacing: 4) {
                     ForEach(Array(map.focusPath.enumerated()), id: \.element) { index, id in
                         if index > 0 { Text("›").font(.system(size: 12.5)).foregroundStyle(ArtworkPalette.tx3) }
-                        Button(entity(id)?.title ?? "") { focus(id, size: size) }
+                        Button(entity(id)?.title ?? "") { jump(to: id) }
                             .lineLimit(1).truncationMode(.middle).frame(maxWidth: size.width * 0.65)
                             .font(.system(size: 12.5, weight: id == map.focus ? .semibold : .regular)).padding(.horizontal, 6).padding(.vertical, 5)
                             .foregroundStyle(id == map.focus ? ArtworkPalette.paperInk : ArtworkPalette.tx2)
@@ -220,161 +208,133 @@ struct RelationMapView: View {
                 .onChange(of: map.focus) { _, id in reader.scrollTo(id, anchor: .trailing) }
         }.frame(height: 32)
     }
-    private func withoutAnimation(_ action: () -> Void) {
-        var transaction = Transaction(); transaction.disablesAnimations = true
-        withTransaction(transaction, action)
+
+    // MARK: Walking
+
+    /// Everything drawn around `focus` in `model`: its direct facts, the way back, and who they are.
+    private func computeNeighbors(_ focus: String, in model: RelationMapModel) -> ([FocusNeighbor], [String: SeedGraph.Entity]) {
+        let origin = model.nodes[focus]?.via
+        var list = isDynamic
+            ? FocusNeighbors.dynamic(focus: focus, root: root, origin: origin, originLabel: nil, library: library)
+            : FocusNeighbors.seed(focus: focus, origin: origin, originLabel: nil)
+        var entities: [String: SeedGraph.Entity] = [:]
+        if let e = entity(focus) { entities[focus] = e }
+        list = list.filter { neighbor in
+            guard let e = entity(neighbor.id) else { return false }
+            entities[neighbor.id] = e
+            return true
+        }
+        if isDynamic {
+            let layout = FocusLayout.make(list, origin: origin)
+            for index in list.indices where layout.cells[list[index].id] != nil && list[index].id != origin {
+                list[index].more = FocusNeighbors.more(list[index].id, focus: focus, library: library)
+                loadPhoto(list[index].id)
+            }
+        }
+        return (list, entities)
     }
-    private func fit(_ ids: [String], size: CGSize) {
-        let area = CGRect(x: 12, y: 166, width: max(1, size.width-88), height: max(1, size.height-bottomInset-cardHeight-12-166))
-        withAnimation(reduceMotion ? nil : cameraAnimation) { map.camera = map.fittedCamera(ids: isDynamic ? map.order : ids, viewport: size, available: area) }
+
+    private func refreshNeighbors(animated: Bool) {
+        let computed = computeNeighbors(map.focus, in: map)
+        guard computed.0 != neighbors || computed.1 != stageEntities || neighborsFocus != map.focus else { return }
+        withAnimation(animated && !reduceMotion ? .easeOut(duration: 0.25) : nil) {
+            neighbors = computed.0; stageEntities = computed.1; neighborsFocus = map.focus
+        }
     }
-    private func zoom(_ factor: CGFloat, size: CGSize) {
-        withAnimation(reduceMotion ? nil : cameraAnimation) { map.camera.zoom(by: factor, at: CGPoint(x: size.width/2, y: size.height*0.45)) }
+
+    private func tap(_ id: String) {
+        EvalFrameWindow.observe("Map.focus")
+        // The finger that rested on a sleeve during a pinch or pan lifts as a "tap"; it is not one.
+        guard !interaction.pinching, Date().timeIntervalSince(interaction.touchedAt) > 0.3 else { return }
+        if id == map.focus { onEntity(id); return }
+        walk(to: id, label: neighbors.first { $0.id == id }?.label ?? "")
     }
-    private func focus(_ id: String, size: CGSize) {
-        keepRestoredCamera = false
-        map.setFocus(id)
+
+    /// One transaction: the tapped work slides to the middle, the one we left goes left, the rest
+    /// of the old ring fades, the new ring grows out of the middle (REQ-1130 设计稿① 动效).
+    private func walk(to id: String, label: String) {
+        var next = map
+        next.walk(to: id, from: map.focus, label: label)
+        let computed = computeNeighbors(next.focus, in: next)
+        withAnimation(walkAnimation) {
+            map = next
+            map.camera = MapCamera()
+            neighbors = computed.0; stageEntities = computed.1; neighborsFocus = next.focus
+        }
+        swapCard(to: next.focus)
+        UsageStats.shared.record(.mapWalk, ["steps": String(min(next.nodes.count, 20)), "kind": entity(id)?.kind.rawValue ?? "other"])
+    }
+
+    /// A breadcrumb: straight to that stop, without replaying the steps in between.
+    private func jump(to id: String) {
+        guard id != map.focus, map.nodes[id] != nil else { return }
+        var next = map
+        next.setFocus(id)
+        let computed = computeNeighbors(id, in: next)
+        withAnimation(walkAnimation) {
+            map = next
+            map.camera = MapCamera()
+            neighbors = computed.0; stageEntities = computed.1; neighborsFocus = id
+        }
+        swapCard(to: id)
+    }
+
+    private func swapCard(to id: String) {
         withAnimation(reduceMotion ? nil : .easeOut(duration: 0.14)) { cardSwap = true }
         work.append(Task { @MainActor in
             try? await Task.sleep(for: .milliseconds(140)); guard !Task.isCancelled else { return }
             cardID = id
             withAnimation(reduceMotion ? nil : .spring(response: 0.45, dampingFraction: 0.8)) { cardSwap = false }
         })
-        work.append(Task { @MainActor in
-            try? await Task.sleep(for: .milliseconds(80)); guard !Task.isCancelled else { return }
-            fit(map.focusNeighborhood, size: size)
-        })
     }
-    private func displayedPending(_ id: String, graph: SeedGraph) -> Int {
-        guard !isDynamic || map.plannedRelations?[id] != nil else { return 0 }
-        return map.pending(id, graph: graph)
-    }
-    private func tap(_ id: String, size: CGSize) {
-        // The finger that rested on a sleeve during a pinch or pan lifts as a "tap"; it is not one.
-        guard !interaction.pinching, Date().timeIntervalSince(interaction.touchedAt) > 0.35 else { return }
-        keepRestoredCamera = false
-        // Tapping the open sleeve in focus folds it back; tapping it again opens it.
-        if map.focus == id, map.canCollapse(id) { collapse(id, size: size); return }
-        focusedAt = Date()
-        focus(id, size: size)
-        // Open with what is already known; nothing here waits on the network.
-        expand(id)
-        fit(map.focusNeighborhood, size: size)
-        follow(id, size: size)
-    }
-    /// What the sleeve opened slides back into it and fades; then the map settles on it.
-    private func collapse(_ id: String, size: CGSize) {
-        focusedAt = Date()
-        let origin = map.nodes[id]?.position ?? .zero
-        let gone = map.descendants(of: id)
-        let lines = map.edges.filter { gone.contains($0.from) || gone.contains($0.to) || ($0.from == id && $0.meet) }.map(\.id)
-        withAnimation(reduceMotion ? nil : .easeIn(duration: 0.28)) {
-            for key in gone { positions[key] = origin; born.insert(key) }
-            drawn.subtract(lines)
-        }
-        work.append(Task { @MainActor in
-            try? await Task.sleep(for: .milliseconds(reduceMotion ? 0 : 300)); guard !Task.isCancelled else { return }
-            map.collapse(id)
-            for key in gone { positions[key] = nil; born.remove(key) }
-            cardID = map.focus
-            fit(map.focusNeighborhood, size: size)
-        })
-    }
-    /// A sleeve not researched yet is looked up in the background. What it
-    /// finds joins the map around it; nothing already placed moves.
-    private func follow(_ id: String, size: CGSize) {
-        guard isDynamic, research.reports[id] == nil, let subject = research.subject(id, library: library) else { return }
-        work.append(Task { @MainActor in
-            // A sleeve followed on the map is asked for its related works only (anson 2026-11-18):
-            // no story is written or paid for here. Its own page offers 查幕后.
-            await research.load(subject, library: library, context: id == root ? nil : .init(rootID: root, parentID: map.nodes[id]?.via ?? root),
-                                cardsOnly: id != root)
-            guard !Task.isCancelled, map.nodes[id] != nil else { return }
-            // Folded back by the user meanwhile: leave it folded.
-            guard map.nodes[id]?.expanded == true else { return }
-            map.reopen(id)
-            expand(id)
-            let seeded = id == root && seedKnownDiscovery()
-            if map.focus == id, !userTookCamera { fit(seeded ? map.order : map.focusNeighborhood, size: size) }
-        })
-    }
-    private func expand(_ id: String) {
-        let origin = map.nodes[id]?.position ?? .zero
-        let selection = map.pendingRelations(id, graph: graph)
-        let result = map.expand(id, graph: graph)
-        #if DEBUG
-        lastExpansion = ["id": id, "preparedCount": selection.count, "fresh": result.fresh,
-                         "meets": result.meets.map(\.to), "selected": selection.map { ["to": $0.to, "label": $0.label, "via": $0.via ?? ""] }]
-        #endif
-        for key in result.fresh { positions[key] = origin; born.insert(key) }
-        work.append(Task { @MainActor in
-            try? await Task.sleep(for: .milliseconds(120)); guard !Task.isCancelled else { return }
-            withAnimation(reduceMotion ? nil : .timingCurve(0.3, 0.8, 0.3, 1, duration: 0.6)) { drawn.formUnion(result.edges.map(\.id) + result.meets.map(\.id)) }
-        })
-        // Meeting a sleeve already on the map: the new line simply joins it.
-    }
-    private func prepare(size: CGSize) async {
+
+    // 0.5.46 (anson 11-30): the map no longer starts lookups. Stepping to a work used to research
+    // it in the background; its database results then arrived in batches and rebuilt the stage
+    // while the reader was moving. The lookup starts when the work's own page is opened.
+
+    private func prepare() async {
+        EvalFrameWindow.observe("Map.open")
         canonicalizeMap()
-        if isDynamic, map.initialDiscoverySeeded != true {
-            let facts = library.catalog.edges
-            let canonicalPairs = Set(facts.map { [$0.from.rawValue, $0.to.rawValue].sorted().joined(separator: "|") })
-            func isValid(_ from: String, _ to: String) -> Bool {
-                let a = library.catalog.canonicalID(for: SeedLibraryBridge.workID(from))
-                let b = library.catalog.canonicalID(for: SeedLibraryBridge.workID(to))
-                return canonicalPairs.contains([a.rawValue, b.rawValue].sorted().joined(separator: "|"))
-            }
-            var valid = Set(map.edges.filter { shown in
-                isValid(shown.from, shown.to)
-            }.map(\.id))
-            for (owner, selection) in map.plannedRelations ?? [:] {
-                for relation in selection where isValid(relation.via ?? owner, relation.to) {
-                    valid.insert([relation.via ?? owner, relation.to].sorted().joined(separator: "|"))
-                }
-            }
-            map.pruneInvalidEdges(keeping: valid)
-        }
-        positions = map.nodes.mapValues(\.position); drawn = Set(map.edges.map(\.id)); hiddenMeetEdges = []; born = []
         guard !started else { return }
+        if initialFocus != root { openAt(initialFocus) }
+        let computed = computeNeighbors(map.focus, in: map)
+        neighbors = computed.0; stageEntities = computed.1; neighborsFocus = map.focus
+        cardID = map.focus
         started = true
-        if !map.nodes[root]!.expanded {
-            map.camera = MapCamera(x: size.width/2, y: 400, scale: 0.95)
-            expand(root)
-            seedKnownDiscovery()
-            try? await Task.sleep(for: .milliseconds(120))
-            fit(map.order, size: size)
+    }
+
+    /// Opened for a work from the crate: walk the same path the crate drew (root → … → work).
+    private func openAt(_ target: String) {
+        if map.nodes[target] != nil { map.setFocus(target); return }
+        let key = library.catalog.canonicalID(for: SeedLibraryBridge.workID(target))
+        var path: [String] = [root, target]
+        if isDynamic, let lead = research.navigationLeads(root, library: library).first(where: {
+            library.catalog.canonicalID(for: SeedLibraryBridge.workID($0.id)) == key }), let leadPath = lead.path, leadPath.count >= 2 {
+            path = [root] + leadPath.dropFirst().map { step in
+                step == leadPath.last ? target : library.catalog.canonicalID(for: SeedLibraryBridge.workID(step)).rawValue
+            }
         }
-        if seedKnownDiscovery(), !userTookCamera, !keepRestoredCamera {
-            fit(map.order, size: size)
-        }
-        follow(root, size: size)
-        if map.pendingFocusFit == true {
-            fit(map.focusNeighborhood, size: size)
-            map.pendingFocusFit = nil
-        }
-        if initialFocus != root, map.nodes[initialFocus] != nil {
-            try? await Task.sleep(for: .milliseconds(700)); tap(initialFocus, size: size)
+        for (from, to) in zip(path, path.dropFirst()) {
+            let label = (isDynamic ? FocusNeighbors.dynamic(focus: from, root: root, origin: nil, originLabel: nil, library: library)
+                                   : FocusNeighbors.seed(focus: from, origin: nil, originLabel: nil)).first { $0.id == to }?.label ?? ""
+            map.walk(to: to, from: from, label: label)
         }
     }
+
     private func canonicalizeMap() {
         let before = map.order
-        map.canonicalize { library.catalog.canonicalID(for: SeedLibraryBridge.workID($0)).rawValue }
+        let canonicalRoot = library.catalog.canonicalID(for: SeedLibraryBridge.workID(root))
+        let allIDs = map.order.map { library.catalog.canonicalID(for: SeedLibraryBridge.workID($0)) }
+        func resolved(_ raw: String) -> String {
+            let c = library.catalog.canonicalID(for: SeedLibraryBridge.workID(raw))
+            if c == canonicalRoot { return root }
+            return PublicCrateInventory.mapMusicAlias(for: c, among: allIDs, catalog: library.catalog).rawValue
+        }
+        map.canonicalize(resolved)
         guard before != map.order else { return }
-        positions = map.nodes.mapValues(\.position); drawn = Set(map.edges.map(\.id))
-        born = []; hiddenMeetEdges = []
-        let canonicalRoot = library.catalog.canonicalID(for: SeedLibraryBridge.workID(root)).rawValue
-        let next = library.catalog.canonicalID(for: SeedLibraryBridge.workID(cardID)).rawValue
-        cardID = next == canonicalRoot ? root : next
-    }
-    @discardableResult private func seedKnownDiscovery() -> Bool {
-        guard isDynamic, map.initialDiscoverySeeded != true else { return false }
-        let paths = DiscoveryNavigation.initialMapPaths(from: root, catalog: library.catalog,
-            provider: nil)
-        let owners = paths.flatMap { $0.dropLast() }
-        let known = PublicCrateInventory.leadGraph(root: root, expanding: map.order + owners, library: library)
-        let result = map.seedKnownPaths(paths, graph: known)
-        for id in result.fresh { positions[id] = map.nodes[id]?.position }
-        drawn.formUnion(result.edges.map(\.id) + result.meets.map(\.id))
-        return !result.fresh.isEmpty
+        let next = resolved(cardID)
+        cardID = next == canonicalRoot.rawValue ? root : next
+        if started { refreshNeighbors(animated: false) }
     }
 }
 
@@ -426,6 +386,11 @@ extension RelationMapView {
             default: break
             }
         }
+        if out.count < 3, let fallback = library.fallbackPlatform, library.prominentFallbackWork(work.id) != nil {
+            out.append(.init(id: "fallback", title: fallback.listenTitle, symbol: "arrow.up.forward.app", enabled: !library.listening.busy) {
+                library.listenOnFallback(work.id)
+            })
+        }
         if out.count < 3, work.isMusicWork || (work.isSong && work.appleMusicURL == nil && library.playbackPlatform == .apple) {
             out.append(.init(id: "versions", title: "能听的版本", symbol: "music.note.list") { versionsFor = entity.id })
         }
@@ -442,7 +407,11 @@ extension RelationMapView {
     /// What the work is before who made it, as on its page: 「游戏 · 上海アリス幻樂団」.
     private func identity(_ entity: SeedGraph.Entity) -> String {
         let work = library.catalog.work(library.catalog.canonicalID(for: SeedLibraryBridge.workID(entity.id)))
-        return ShopNowPage.kindPrefix(entity, work: work) + entity.subtitle
+        let prefix = ShopNowPage.kindPrefix(entity, work: work)
+        // 「电影 · 2025」 already says what it is: never 「电影 · 电影 · 2025」.
+        let word = prefix.replacingOccurrences(of: " · ", with: "")
+        if !word.isEmpty, entity.subtitle == word || entity.subtitle.hasPrefix(word + " ") { return entity.subtitle }
+        return prefix + entity.subtitle
     }
     /// The opening of the work's own Wikipedia article (free, sourced), for a card with no lead sentence.
     private func introduction(_ entity: SeedGraph.Entity) -> String? {
@@ -549,56 +518,98 @@ extension RelationMapView {
         default: 56/64
         }
     }
-    private var listGroups: [(title: String, rows: [SeedGraph.Relation])] {
+    private struct ListEntry {
+        let relation: SeedGraph.Relation
+        let detail: String
+    }
+    private var listEntries: [ListEntry] {
         let listID = library.catalog.canonicalID(for: SeedLibraryBridge.workID(listRoot))
-        let direct = isDynamic ? PublicCrateInventory.directEdges(listID, catalog: library.catalog,
-            researchProvider: nil).map {
-            SeedGraph.Relation(from: listRoot, to: SeedLibraryBridge.entity(for: $0.other(than: listID), in: library).id,
-                               label: $0.label(from: listID), via: nil)
-        } : graph.outgoing(from: listRoot)
-        func group(_ edge: SeedGraph.Relation) -> String {
-            if isDynamic, listLead(edge.to) != nil { return "关联" }
-            if ["钢琴改编", "改编为", "动画化"].contains(edge.label) { return "改编与翻奏" }
-            if entity(edge.to)?.kind == .person { return "创作者" }
-            if entity(edge.to)?.kind == .video { return "视频" }
-            return "出自"
+        if !isDynamic {
+            return SeedNowContent.connectionGraph.outgoing(from: listRoot).map { ListEntry(relation: $0, detail: "") }
         }
-        return ["关联", "出自", "创作者", "改编与翻奏", "视频"].compactMap { title in
-            let rows = direct.filter { group($0) == title }
+        let edges = PublicCrateInventory.directEdges(listID, catalog: library.catalog, researchProvider: nil)
+        let candidateIDs = [listID] + edges.map { library.catalog.canonicalID(for: $0.other(than: listID)) }
+        var seen = Set<String>()
+        return edges.compactMap { edge -> ListEntry? in
+            let otherRaw = library.catalog.canonicalID(for: edge.other(than: listID))
+            let targetID = PublicCrateInventory.mapMusicAlias(for: otherRaw, among: candidateIDs, catalog: library.catalog)
+            guard targetID != listID else { return nil }
+            let targetEntity = SeedLibraryBridge.entity(for: targetID, in: library)
+            guard seen.insert(targetEntity.id).inserted else { return nil }
+            let label = DiscoveryPathPresentation.directLabel(edge, from: listID, catalog: library.catalog)
+            let rawFact = edge.source.detail.components(separatedBy: "\n").first ?? ""
+            let detail = DiscoveryNavigation.userFacingDetail(rawFact, sourceTitle: edge.source.title)
+            return ListEntry(relation: .init(from: listRoot, to: targetEntity.id, label: label, via: nil), detail: detail)
+        }
+    }
+    private var listGroups: [(title: String, rows: [ListEntry])] {
+        func group(_ entry: ListEntry) -> String {
+            let edge = entry.relation
+            if ["收录歌曲", "包含曲目"].contains(edge.label) { return "收录歌曲" }
+            if ["钢琴改编", "改编为", "动画化", "改编自", "改编版本", "翻唱版本", "混音自", "混音版本"].contains(edge.label) { return "改编与翻奏" }
+            if let kind = entity(edge.to)?.kind, kind == .person || kind == .group { return "创作者" }
+            if entity(edge.to)?.kind == .video { return "视频" }
+            if ["收录于", "出自", "配乐来自", "片头曲出自", "片尾曲出自", "插曲出自", "主题曲出自", "原声出自", "配乐出自", "为此而作"].contains(edge.label) {
+                return "出自"
+            }
+            return "关联"
+        }
+        return ["关联", "收录歌曲", "出自", "创作者", "改编与翻奏", "视频"].compactMap { title in
+            let rows = listEntries.filter { group($0) == title }
             return rows.isEmpty ? nil : (title, rows)
         }
     }
-    /// A lead found for the page the list is about, with its sentence.
+    /// A lead found for the page the list is about, using projected navigation leads (with true
+    /// edge labels and sanitized explanations) rather than raw unlabeled report nodes.
     private func listLead(_ id: String) -> Lead? {
         let key = library.catalog.canonicalID(for: SeedLibraryBridge.workID(id)).rawValue
-        return research.leads(listRoot).first { library.catalog.canonicalID(for: SeedLibraryBridge.workID($0.id)).rawValue == key }
+        return research.navigationLeads(listRoot, library: library).first {
+            library.catalog.canonicalID(for: SeedLibraryBridge.workID($0.id)).rawValue == key
+        }
     }
-    private func listCaption(_ entity: SeedGraph.Entity, _ edge: SeedGraph.Relation) -> String {
-        if isDynamic, let lead = listLead(entity.id) { return lead.label + " · " + lead.why }
-        if entity.kind == .person { return entity.subtitle.isEmpty ? edge.label : entity.subtitle }
-        return entity.subtitle.isEmpty ? edge.label : entity.subtitle + "，" + edge.label
+    private func listCaption(_ entity: SeedGraph.Entity, _ entry: ListEntry) -> String {
+        let edge = entry.relation
+        let why: String
+        if isDynamic {
+            let leadWhy = listLead(entity.id)?.why.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            let sanitizedLeadWhy = DiscoveryNavigation.userFacingDetail(leadWhy, sourceTitle: "")
+            why = !sanitizedLeadWhy.isEmpty ? sanitizedLeadWhy : entry.detail
+        } else {
+            why = ""
+        }
+        if !why.isEmpty {
+            return edge.label.isEmpty ? why : edge.label + " · " + why
+        }
+        if entity.kind == .person || entity.kind == .group {
+            return entity.subtitle.isEmpty ? edge.label : entity.subtitle
+        }
+        return entity.subtitle.isEmpty ? edge.label : entity.subtitle + " · " + edge.label
     }
     private func relationList(size: CGSize) -> some View {
         List {
-            if let entity = graph[listRoot] {
+            if let entity = entity(listRoot) {
                 HStack(spacing: 16) {
                     if ShopStyle.enabled { ShopObject(entity: entity, height: 76, asSleeve: true).shadow(color: .black.opacity(0.5), radius: 5, x: 2, y: 4) }
                     else { PhysicalObject(entity: entity, palette: palette, showsDisc: false) }
                     VStack(alignment: .leading, spacing: 4) {
                         Text(entity.title).font(.system(size: 20, weight: .bold))
-                        Text(entity.subtitle).font(.system(size: 13.5)).foregroundStyle(ArtworkPalette.tx2)
+                        if !entity.subtitle.isEmpty {
+                            Text(entity.subtitle).font(.system(size: 13.5)).foregroundStyle(ArtworkPalette.tx2)
+                        }
                     }
                 }.padding(.vertical, 6).listRowBackground(Color.clear).listRowSeparator(.hidden)
             }
             ForEach(listGroups, id: \.title) { group in
                 Section {
-                    ForEach(group.rows, id: \.to) { edge in
+                    ForEach(group.rows, id: \.relation.to) { entry in
+                        let edge = entry.relation
                         if let entity = entity(edge.to) {
                             HStack(spacing: 14) {
                                 Button {
-                                    if map.nodes[entity.id] != nil {
+                                    // A row of the work in focus: back to the picture, one step further.
+                                    if listRoot == map.focus, neighbors.contains(where: { $0.id == entity.id }) {
                                         listMode = false
-                                        tap(entity.id, size: size)
+                                        walk(to: entity.id, label: edge.label)
                                     } else { onEntity(entity.id) }
                                 } label: {
                                     HStack(spacing: 14) {
@@ -609,8 +620,8 @@ extension RelationMapView {
                                             .frame(width: 56, height: 54)
                                         VStack(alignment: .leading, spacing: 3) {
                                             Text(entity.title).font(.system(size: 15.5)).lineLimit(1)
-                                            Text(listCaption(entity, edge))
-                                                .font(.system(size: 13)).foregroundStyle(ArtworkPalette.tx2).lineLimit(isDynamic && listLead(entity.id) != nil ? 2 : 1)
+                                            Text(listCaption(entity, entry))
+                                                .font(.system(size: 13)).foregroundStyle(ArtworkPalette.tx2).lineLimit(!entry.detail.isEmpty ? 2 : 1)
                                         }.frame(maxWidth: .infinity, alignment: .leading)
                                     }
                                 }.buttonStyle(.plain).accessibilityIdentifier("map-list-" + entity.id)
@@ -620,6 +631,12 @@ extension RelationMapView {
                                     }
                                     ForEach(actions(entity), id: \.self) { action in
                                         Button(menuTitle(action, entity)) { perform(action, on: entity) }.disabled(!available(action, entity))
+                                    }
+                                    let rowWork = library.catalog.work(library.catalog.canonicalID(for: SeedLibraryBridge.workID(entity.id)))
+                                    if let fallbackTitle = library.fallbackActionTitle(for: rowWork) {
+                                        Button(fallbackTitle, systemImage: "arrow.up.forward.app") {
+                                            library.listenOnFallback(rowWork.id)
+                                        }
                                     }
                                 } label: {
                                     Image(systemName: "ellipsis").frame(width: 44, height: 52).foregroundStyle(ArtworkPalette.tx2)
@@ -680,6 +697,8 @@ extension RelationMapView {
             // A second tap takes it back out; the button shows the change.
             if completed(action, entity) { SeedLibraryBridge.unsave(entity, in: library) } else { onSave(entity) }
         case "看全部作品": listRoot = entity.id; listMode = true
+        case _ where library.playbackPlatform != .apple && action == library.playbackPlatform.searchTitle:
+            EntityActions.searchInApp(entity, library: library)
         default: if let url = destination(action, entity) { openURL(url) }
         }
     }
@@ -688,77 +707,7 @@ extension RelationMapView {
     }
 }
 
-/// Nodes and edges. Equatable on its data only, so a camera move (which lives
-/// outside this view) re-renders nothing here; the scale/offset transform is
-/// applied to the already-rendered layer.
-struct RelationMapContent: View, Equatable {
-    let map: RelationMapModel
-    let root: String
-    let isDynamic: Bool
-    let positions: [String: CGPoint]
-    let born: Set<String>
-    let drawn: Set<String>
-    let hiddenMeetEdges: Set<String>
-    let pings: [String: Int]
-    let palette: ArtworkPalette
-    let reduceMotion: Bool
-    var onTap: (String) -> Void
-    var onMounted: (String) async -> Void
-    @Environment(Library.self) private var library
-
-    nonisolated static func == (a: Self, b: Self) -> Bool {
-        a.map == b.map && a.root == b.root && a.isDynamic == b.isDynamic && a.positions == b.positions
-            && a.born == b.born && a.drawn == b.drawn && a.hiddenMeetEdges == b.hiddenMeetEdges
-            && a.pings == b.pings && a.reduceMotion == b.reduceMotion
-    }
-
-    var body: some View {
-        let snapshot = isDynamic ? PublicCrateInventory.leadGraph(root: root, expanding: map.order, library: library) : SeedNowContent.connectionGraph
-        let captions = isDynamic ? DiscoveryNavigation.mapCaptions(root: root, ids: map.order, catalog: library.catalog) : [:]
-        let leads = isDynamic ? DiscoveryNavigation.leads(from: root, catalog: library.catalog, known: [:], provider: nil) : []
-        let pathLabels = Dictionary(uniqueKeysWithValues: leads.map { ($0.id, $0.label) })
-        let legibleDiscoveries = map.order.count <= 12 ? Set(leads.map(\.id)) : []
-        let currentLabels = Dictionary(uniqueKeysWithValues: snapshot.relations.map { ($0.from + "|" + $0.to, $0.label) })
-        ZStack(alignment: .topLeading) {
-            ForEach(map.edges) { edge in edgeView(edge) }
-            ForEach(map.order, id: \.self) { id in
-                if let node = map.nodes[id], let entity = RelationMapView.lookup(id, dynamic: isDynamic, library: library) {
-                    let point = positions[id] ?? node.position
-                    let caption = captions[id]
-                    let height = PhysicalObject.baseSize(for: entity.kind).height * (id == root && entity.kind.isMusic ? 104/64 : 1) * (caption?.scale ?? 1)
-                    RelationMapObject(entity: entity, root: id == root, focused: id == map.focus,
-                        onPath: map.focusPath.contains(id), dimmed: map.focus != root && !map.nearFocus(id) && !map.edges.contains { $0.connects(id, map.focus) }, expanded: node.expanded,
-                        pending: pending(id, graph: snapshot), label: pathLabels[id] ?? node.via.flatMap { currentLabels[$0 + "|" + id] } ?? node.label, cameraScale: map.camera.scale,
-                        showsRelation: id == map.focus || map.edges.contains { $0.connects(id, map.focus) } || legibleDiscoveries.contains(id),
-                        palette: palette, ping: pings[id] ?? 0, collapsible: id == map.focus && map.canCollapse(id),
-                        displayTitle: caption?.title, detail: caption?.detail, sizeMultiplier: caption?.scale ?? 1,
-                        keepsNameVisible: legibleDiscoveries.contains(id)) { onTap(id) }
-                        .animation(reduceMotion ? nil : .easeOut(duration: 0.4), value: map.focus)
-                        .opacity(born.contains(id) ? 0 : 1)
-                        .offset(x: point.x-54, y: point.y-height/2)
-                        .task { await onMounted(id) }
-                }
-            }
-        }
-    }
-    private func pending(_ id: String, graph: SeedGraph) -> Int {
-        guard !isDynamic || map.plannedRelations?[id] != nil else { return 0 }
-        return map.pending(id, graph: graph)
-    }
-    @ViewBuilder private func edgeView(_ edge: RelationMapModel.Edge) -> some View {
-        let from = positions[edge.from] ?? map.nodes[edge.from]!.position
-        let to = positions[edge.to] ?? map.nodes[edge.to]!.position
-        let curve = MapCurve(from: from, to: to)
-        let onPath = map.onPath(edge)
-        let touch = edge.from == map.focus || edge.to == map.focus
-        curve.trim(from: 0, to: drawn.contains(edge.id) ? 1 : 0)
-            .stroke(onPath ? palette.ac.color : Color(red: 233/255, green: 227/255, blue: 214/255).opacity(0.26), lineWidth: onPath ? 1.8 : 1.1)
-            .opacity(onPath || touch ? 1 : 0.45)
-            .animation(reduceMotion ? nil : .easeOut(duration: 0.4), value: map.focus)
-    }
-}
-
-/// The camera scale while the map is pinched; observed only by the labels that size with it.
+/// The camera scale while the map is pinched; observed only by views that size with it.
 @MainActor @Observable final class MapZoom {
     var scale: CGFloat? = nil
 }
@@ -769,36 +718,96 @@ final class MapInteraction {
     var active = false
     var lastDrag = CGSize.zero
     var lastMagnification: CGFloat = 1
+    /// Where the two fingers were last (the pinch's anchor when it settles back into range).
+    var lastCentroid = CGPoint.zero
     /// When a finger last moved or pinched the map. A node's tap that lands with a pinch is not a
-    /// choice, and once the user has moved the camera, late arrivals no longer re-fit it.
+    /// choice.
     var touchedAt = Date.distantPast
 }
 
+/// Two-finger pinch that reports the live midpoint of the fingers. SwiftUI's MagnifyGesture only
+/// has the start location, so the map used to scale about where the fingers first landed and
+/// ignored them moving (anson 11-30: 「双指缩放的时候也能跟随手指左右上下移动」).
+struct PinchFollowGesture: UIGestureRecognizerRepresentable {
+    var onBegan: (CGPoint) -> Void
+    var onChanged: (_ factor: CGFloat, _ centroid: CGPoint, _ delta: CGSize) -> Void
+    var onEnded: (CGPoint) -> Void
+
+    final class Coordinator: NSObject, UIGestureRecognizerDelegate {
+        var lastScale: CGFloat = 1
+        var lastCentroid: CGPoint = .zero
+        var touches = 0
+        func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
+                               shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool { true }
+    }
+    func makeCoordinator(converter: CoordinateSpaceConverter) -> Coordinator { Coordinator() }
+    func makeUIGestureRecognizer(context: Context) -> UIPinchGestureRecognizer {
+        let recognizer = UIPinchGestureRecognizer()
+        recognizer.delegate = context.coordinator
+        recognizer.cancelsTouchesInView = true
+        return recognizer
+    }
+    func handleUIGestureRecognizerAction(_ recognizer: UIPinchGestureRecognizer, context: Context) {
+        let p = context.converter.localLocation
+        let c = context.coordinator
+        switch recognizer.state {
+        case .began:
+            c.lastScale = recognizer.scale; c.lastCentroid = p; c.touches = recognizer.numberOfTouches
+            onBegan(p)
+        case .changed:
+            // One finger lifted (or a second one landed): the midpoint jumps. Re-anchor, don't pan.
+            if recognizer.numberOfTouches != c.touches {
+                c.touches = recognizer.numberOfTouches; c.lastCentroid = p; c.lastScale = recognizer.scale
+                return
+            }
+            let factor = recognizer.scale / max(c.lastScale, 0.0001)
+            let delta = CGSize(width: p.x - c.lastCentroid.x, height: p.y - c.lastCentroid.y)
+            c.lastScale = recognizer.scale; c.lastCentroid = p
+            onChanged(factor, p, delta)
+        case .ended, .cancelled, .failed:
+            onEnded(c.lastCentroid)
+        default: break
+        }
+    }
+}
+
 /// The map's camera while a finger is down. Only this view owns the live camera, so a frame of
-/// a pan or pinch re-evaluates nothing but this transform; the nodes are an equatable layer that
-/// is not redrawn, and the page (card, breadcrumbs, toolbar) is not touched until the commit.
+/// a pan or pinch re-evaluates nothing but this transform; the page (card, breadcrumbs, toolbar)
+/// is not touched until the commit.
 struct MapCameraCanvas<Content: View>: View {
     let camera: MapCamera
     let size: CGSize
     let interaction: MapInteraction
     let zoom: MapZoom
     let onBegin: () -> Void
-    let onCommit: (MapCamera) -> Void
-    @ViewBuilder let content: () -> Content
+    /// The settled camera, and whether to animate into it (inertia, springing back into range).
+    let onCommit: (MapCamera, Bool) -> Void
+    let content: Content
+
+    init(camera: MapCamera, size: CGSize, interaction: MapInteraction, zoom: MapZoom,
+         onBegin: @escaping () -> Void, onCommit: @escaping (MapCamera, Bool) -> Void,
+         @ViewBuilder content: () -> Content) {
+        self.camera = camera
+        self.size = size
+        self.interaction = interaction
+        self.zoom = zoom
+        self.onBegin = onBegin
+        self.onCommit = onCommit
+        self.content = content()
+    }
     @State private var live: MapCamera?
 
     var body: some View {
         let c = live ?? camera
-        content()
+        content
             .frame(width: size.width, height: size.height, alignment: .topLeading)
             .scaleEffect(c.scale, anchor: .topLeading).offset(x: c.x, y: c.y)
             .frame(width: size.width, height: size.height, alignment: .topLeading)
             .contentShape(.rect)
-            // Simultaneous, so a finger that lands on a sleeve still pans or
-            // pinches the map; a moving finger cancels that sleeve's tap.
+            // One finger pans; a moving finger cancels the tap of the sleeve it started on.
             .simultaneousGesture(DragGesture(minimumDistance: 4)
                 .onChanged { value in
-                    begin()
+                    begin("Map.pan")
                     guard !interaction.pinching else { interaction.lastDrag = value.translation; return }
                     let delta = CGSize(width: value.translation.width - interaction.lastDrag.width,
                                        height: value.translation.height - interaction.lastDrag.height)
@@ -807,43 +816,52 @@ struct MapCameraCanvas<Content: View>: View {
                     next.x += delta.width; next.y += delta.height
                     set(next)
                 }
-                .onEnded { _ in
+                .onEnded { value in
                     interaction.touchedAt = Date(); interaction.lastDrag = .zero
-                    if !interaction.pinching { commit() }
+                    guard !interaction.pinching else { return }
+                    // Inertia: keep gliding a short way in the direction of the flick (Maps / Photos).
+                    var glide = live ?? camera
+                    glide.x += max(-260, min(260, value.velocity.width * 0.16))
+                    glide.y += max(-260, min(260, value.velocity.height * 0.16))
+                    commit(then: glide)
                 })
-            .simultaneousGesture(MagnifyGesture(minimumScaleDelta: 0.005)
-                .onChanged { value in
-                    begin(); interaction.pinching = true
-                    let factor = value.magnification / interaction.lastMagnification
-                    interaction.lastMagnification = value.magnification
+            // Two fingers: scale about their live midpoint and follow it as it moves.
+            .gesture(PinchFollowGesture(
+                onBegan: { p in
+                    begin("Map.pinch"); interaction.pinching = true; interaction.lastCentroid = p
+                },
+                onChanged: { factor, p, delta in
+                    interaction.touchedAt = Date(); interaction.lastCentroid = p
                     var next = live ?? camera
-                    next.zoom(by: factor, at: value.startLocation)
+                    next.x += delta.width; next.y += delta.height
+                    next.zoomResisting(by: factor, at: p)
                     set(next)
-                }
-                .onEnded { _ in
-                    interaction.lastMagnification = 1; interaction.pinching = false; interaction.touchedAt = Date()
-                    commit()
-                })
+                },
+                onEnded: { p in
+                    interaction.pinching = false; interaction.touchedAt = Date()
+                    let current = live ?? camera
+                    commit(then: current.settled(at: p))
+                }))
             .onChange(of: camera) { _, _ in if !interaction.active { live = nil } }
     }
-    private func begin() {
+    private func begin(_ name: String) {
         interaction.touchedAt = Date()
-        if !interaction.active { interaction.active = true; onBegin() }
+        if !interaction.active { interaction.active = true; EvalFrameWindow.observe(name); onBegin() }
     }
     private func set(_ next: MapCamera) {
         var t = Transaction(); t.disablesAnimations = true
         withTransaction(t) {
             live = next
-            if zoom.scale != next.scale { zoom.scale = next.scale }
+            if (zoom.scale ?? camera.scale) != next.scale { zoom.scale = next.scale }
         }
     }
-    /// Both recognisers can be live at once; commit only when the last one ends.
-    private func commit() {
+    /// Both recognisers can be live at once; commit only when the last one ends. The camera lands
+    /// where the fingers left it, then animates to `target` when that differs (glide, spring back).
+    private func commit(then target: MapCamera) {
         interaction.active = false
-        guard let next = live else { return }
+        guard let now = live else { return }
         var t = Transaction(); t.disablesAnimations = true
-        // The committed scale now drives the labels' font size; clear the live one in the same
-        // transaction so their on-screen size is unchanged at the moment the finger lifts.
-        withTransaction(t) { onCommit(next); live = nil; zoom.scale = nil }
+        withTransaction(t) { onCommit(now, false); live = nil; zoom.scale = nil }
+        if target != now { onCommit(target, true) }
     }
 }

@@ -26,6 +26,14 @@ enum DiscoveryResponseDecoder {
             // (0.5.18–0.5.25 dropped the list here, so only card names could be opened.)
             value.mentions = (d["mentions"] as? [Any])?.compactMap { ($0 as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
             value.subject_name = string(d, "subject_name")
+            // Quotes were checked against the pages by the writer's grounding; here only their shape.
+            value.quotes = (d["quotes"] as? [[String: Any]])?.compactMap { item in
+                guard let translation = string(item, "translation"), let original = string(item, "original"),
+                      let speaker = string(item, "speaker") else { return nil }
+                return StoryQuote(translation: translation, original: original, speaker: speaker,
+                                  golden: (item["golden"] as? Bool) == true ? true : nil, lyric: (item["lyric"] as? Bool) == true ? true : nil,
+                                  sourceTitle: string(item, "source"), sourceURL: string(item, "url"))
+            }
             value.additionalSources = (d["additionalSources"] as? [[String: Any]])?.compactMap { item in
                 guard let title = string(item, "title"), let url = string(item, "url"), DiscoveryCore.sourceKey(url) != nil else { return nil }
                 return .init(title: title, url: url)

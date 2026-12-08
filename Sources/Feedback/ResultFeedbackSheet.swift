@@ -131,21 +131,31 @@ struct ResultFeedbackSheet: View {
             }
         }
     }
+    /// The receipt stays where the action happened (REQ-1130 设计稿②): the button itself turns
+    /// into 「✓ 已收到」 for a moment, then the sheet closes. Nothing floats over the page.
+    @State private var receipt: String?
     private var submitButton: some View {
         Button {
+            guard receipt == nil else { return }
             writing = false; submitting = true; failure = nil
             Task { @MainActor in
                 do {
                     let outcome = try await ResultFeedbackOutbox.shared.submit(draft,
                         reasons: ResultFeedbackReason.allCases.filter(reasons.contains), note: note)
+                    submitting = false
+                    UsageStats.shared.record(.feedback, ["reasons": String(reasons.count), "note": note.isEmpty ? "0" : "1"])
+                    withAnimation(.easeOut(duration: 0.18)) { receipt = outcome == .queued ? "已保存，联网后发送" : "已收到" }
+                    UIImpactFeedbackGenerator(style: .soft).impactOccurred(intensity: 0.5)
+                    try? await Task.sleep(for: .milliseconds(outcome == .queued ? 1500 : 950))
                     onFinish(outcome); dismiss()
-                } catch { failure = error.localizedDescription }
-                submitting = false
+                } catch { failure = error.localizedDescription; submitting = false }
             }
         } label: {
             HStack(spacing: 8) {
                 if submitting { ProgressView().tint(FanwaiPalette.paperInk) }
-                Text(submitting ? "正在提交" : "提交反馈").font(.system(size: 16, weight: .semibold))
+                if receipt != nil { Image(systemName: "checkmark").font(.system(size: 15, weight: .semibold)) }
+                Text(receipt ?? (submitting ? "正在提交" : "提交反馈")).font(.system(size: 16, weight: .semibold))
+                    .contentTransition(.opacity)
             }.foregroundStyle(FanwaiPalette.paperInk).frame(maxWidth: .infinity, minHeight: 50)
         }.buttonStyle(.glassProminent).tint(FanwaiPalette.paperTop).accessibilityIdentifier("feedback-submit")
     }

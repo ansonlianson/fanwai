@@ -1,16 +1,13 @@
 import SwiftUI
 
-/// Douban's words for setting a work aside and for having finished it, by what the work is.
-/// One saved list underneath (收藏 for music, the watch-later entries for the rest);
-/// only the word shown follows the kind (2026-11-16 anson 经 Claude, MAP-COLLECTION-DESIGN §3.2).
+/// Douban's words for having finished a work, by what the work is. Only music is set aside:
+/// 「只允许收藏音乐，一切从音乐出发，收藏的也是音乐」 (anson 12-02, 唱片墙). Films, books and games
+/// are reached from a song and opened, never kept on the wall.
 enum WorkVerb {
     static func save(_ kind: SeedGraph.Kind) -> String? {
         switch kind {
         case .song, .album: "收藏"
-        case .game: "想玩"
-        case .book, .manga: "想读"
-        case .film, .tv, .video: "想看"
-        case .person, .group: nil
+        default: nil
         }
     }
     static func done(_ kind: SeedGraph.Kind) -> String {
@@ -61,11 +58,9 @@ enum WorkVerb {
         // Public artist lookup is a bounded selection, never a complete catalog.
         let publicArtist = entity.kind == .person && (SeedNowContent.entity(entity.id) == nil || library.catalog.work(SeedLibraryBridge.workID(entity.id)).catalogSource?.title == "iTunes")
         var authored = publicArtist ? ["在 Apple Music 打开"] : entity.kind == .person ? ["在 Apple Music 打开", "看全部作品"] : entity.actions
-        // Every work that is not a person can be set aside, whatever its ID looks like,
-        // and the button says it the way that kind is said (想看 / 想玩 / 想读).
-        if !entity.kind.isMusic, let verb = WorkVerb.save(entity.kind) {
+        // Only music is kept (唱片墙): any other work's 想看 / 想读 / 想玩 is gone.
+        if !entity.kind.isMusic {
             authored = authored.filter { !WorkVerb.isSave($0) }
-            authored.insert(verb, at: authored.first == "播放视频" ? 1 : 0)
         }
         var seen = Set<String>()
         return authored.filter { action in
@@ -73,6 +68,13 @@ enum WorkVerb {
                 && (action != "下一首播放" || library.playbackPlatform == .apple)
                 && (WorkVerb.isSave(action) || ["下一首播放", "看全部作品"].contains(action) || destination(action, entity, library: library) != nil)
         }
+    }
+    /// 「在网易云搜索」 / 「在 QQ 音乐搜索」: the app opens with the name copied (anson 11-30: the web
+    /// search was a blank page on a phone).
+    static func searchInApp(_ entity: SeedGraph.Entity, library: Library) {
+        let work = library.catalog.work(library.catalog.canonicalID(for: SeedLibraryBridge.workID(entity.id)))
+        let query = [work.title, work.isAlbum ? work.creator : ""].filter { !$0.isEmpty }.joined(separator: " ")
+        library.searchInApp(library.playbackPlatform, query: query)
     }
     static func destination(_ action: String, _ entity: SeedGraph.Entity, library: Library) -> URL? {
         if action == "豆瓣", entity.id == "film" { return URL(string: "https://movie.douban.com/subject/37291780/") }
@@ -106,9 +108,34 @@ struct EntityActionButtons: View {
     @State private var failedURL: URL?
     @State private var showFailure = false
     @State private var browser: StorySourcePage?
+    private var visibleFallback: (platform: PlaybackPlatform, work: Work)? {
+        guard let platform = library.fallbackPlatform,
+              let work = library.prominentFallbackWork(SeedLibraryBridge.workID(entity.id)) else { return nil }
+        return (platform, work)
+    }
     var body: some View {
         HStack(spacing: 10) {
-            ForEach(EntityActions.labels(entity, library: library).filter { !excluding.contains($0) }, id: \.self) { action in
+            if let fallback = visibleFallback {
+                // Same place and weight as 播放 would have: the page's one primary action.
+                Button {
+                    library.listenOnFallback(fallback.work.id)
+                } label: {
+                    Label(fallback.platform.listenTitle, systemImage: "arrow.up.forward.app")
+                        .font(.system(size: 13.5, weight: .semibold))
+                        .lineLimit(1)
+                        .padding(.horizontal, 16)
+                        .frame(minHeight: 38)
+                        .fixedSize()
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(FanwaiPalette.paperInk)
+                .glassEffect(.regular.tint(FanwaiPalette.paperTop).interactive(), in: .capsule)
+                .disabled(library.listening.busy)
+                .accessibilityIdentifier("song-fallback-primary")
+            }
+            ForEach(EntityActions.labels(entity, library: library).filter { action in
+                !excluding.contains(action) && (visibleFallback == nil || action != "下一首播放")
+            }, id: \.self) { action in
                 let isSaved = saved || SeedLibraryBridge.saved(entity, in: library)
                 let completed = action == "下一首播放" ? queued : WorkVerb.isSave(action) && isSaved
                 Button {
@@ -120,13 +147,16 @@ struct EntityActionButtons: View {
                         // A second tap takes it back out; the button itself shows the change.
                         if isSaved { SeedLibraryBridge.unsave(entity, in: library) } else { onSave(entity) }
                     case "看全部作品": onWorks()
+                    case _ where library.playbackPlatform != .apple && action == library.playbackPlatform.searchTitle:
+                        EntityActions.searchInApp(entity, library: library)
                     default: if let url = EntityActions.destination(action, entity, library: library) { open(url) }
                     }
                 } label: {
                     HStack(spacing: 6) {
                         if action == library.playbackPlatform.listenTitle { Image(systemName: "play.fill") }
                         if completed { Image(systemName: "checkmark").font(.system(size: 11.5, weight: .semibold)) }
-                        Text(completed ? (action == "下一首播放" ? "已排下一首" : WorkVerb.saved(action)) : action)
+                        Text(completed ? (action == "下一首播放" ? "已排下一首" : WorkVerb.saved(action))
+                             : action == library.playbackPlatform.listenTitle ? PlaybackPlatform.playTitle : action)
                             .lineLimit(1).minimumScaleFactor(0.85)
                     }.font(.system(size: 13.5, weight: .medium)).frame(maxWidth: .infinity, minHeight: 38)
                 }.buttonStyle(.plain)

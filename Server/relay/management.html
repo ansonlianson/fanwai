@@ -12,24 +12,37 @@
 @media(prefers-reduced-motion:reduce){*{transition:none!important;scroll-behavior:auto!important}}
 
 #installation-dialog{width:min(760px,calc(100vw - 32px));max-height:90dvh;overflow:auto}.installation-flags{display:flex;gap:20px;flex-wrap:wrap}.installation-flags label{display:flex;align-items:center;gap:7px}#installation-days td{padding:9px 12px;font-size:12px}.tabs button{padding-left:14px;padding-right:14px}@media(max-width:760px){.tabs button{padding:7px 8px}#installation-days tr{padding:12px;gap:5px}#installation-days td:first-child{font-weight:600}#installation-days td{padding:0}}
+.lead{font:500 17px/1.6 -apple-system,"PingFang SC",sans-serif;margin:4px 0 0;max-width:46em}.stat .q{font-size:13px;color:var(--ink)}.bar{display:flex;height:14px;border-radius:7px;overflow:hidden;margin:12px 0 10px;background:var(--inset)}.bar i{display:block;background:var(--c)}.legend{display:flex;gap:22px;flex-wrap:wrap;font-size:13px}.legend span:before{content:"";display:inline-block;width:9px;height:9px;border-radius:2px;margin-right:7px;background:var(--c)}.c-story{--c:#35664c}.c-rel{--c:#b98b4c}.c-none{--c:#c9c1b4}.c-fail{--c:#ae4938}.c-other{--c:#85837e}.unripe{color:#b3aa9c}.unripe small{margin-left:6px;font-size:11px}.result{display:inline-block;padding:2px 8px;border-radius:6px;font-size:12px;white-space:nowrap}.r-story{background:#e3eee6;color:#35664c}.r-fail{background:#f6e1dc;color:#ae4938}.r-wait{background:#f3ead9;color:#8c693f}.r-none{background:#eee9df;color:#766e63}.steps{font-size:13px;color:var(--ink);line-height:1.7}.steps b{font-weight:500;color:var(--red)}.block{margin-top:34px}.block h2{margin-bottom:4px}.block .muted{margin-bottom:12px}td.n{white-space:nowrap}
+.badges{display:flex;gap:5px;flex-wrap:wrap}.badge.kind-dev{background:var(--soft);color:var(--accent)}.badge.kind-legacy{background:var(--inset);color:var(--muted)}.badge.wait{background:#f3ead9;color:#8c693f}#testflight-url{max-width:none;width:min(460px,70vw)}.wl-note{max-width:300px;white-space:pre-wrap;overflow-wrap:anywhere;font-size:12px;color:var(--muted)}td small.copied{color:var(--green)}
 </style></head><body>
 <section id="login" class="login"><div class="brand-disc" aria-hidden="true"></div><h1>番外 · 管理后台</h1><p class="muted">登录后查看安装用量、预算和结果反馈。</p><form id="login-form"><label>管理口令<input id="password" type="password" autocomplete="current-password" required></label><button class="primary">登录</button><div id="login-error" class="error" role="alert"></div></form></section>
-<div id="app" hidden><header><div class="wrap top"><div class="brand"><span class="brand-disc" aria-hidden="true"></span>番外 <small>管理工作台</small></div><nav class="tabs" role="tablist" aria-label="管理内容"><button id="tab-feedback" role="tab" aria-selected="true" aria-controls="feedback-panel">结果反馈 <span id="tab-feedback-count" class="count">0</span></button><button id="tab-codes" role="tab" aria-selected="false" aria-controls="codes-panel">旧版体验码</button><button id="tab-installations" role="tab" aria-selected="false" aria-controls="installations-panel">安装用量</button></nav><div class="top-right"><span class="sync"><span class="status-dot"></span><span id="global-sync">正在同步</span></span><button id="logout" class="quiet">退出</button></div></div></header><main class="wrap"><section id="codes-panel" role="tabpanel" aria-labelledby="tab-codes" hidden><div class="intro section-head"><div><h1>旧版体验码</h1><p class="muted">保留给旧版本使用。新版无需体验码，不受这里的首数限制。</p><p class="muted" id="refresh-state" aria-live="polite">正在更新…</p></div><div class="create-actions"><button id="create">＋ 新增体验码</button><button id="create-batch" class="primary">批量新增</button></div></div>
-<section class="stats" aria-label="用量概览"><div class="stat"><span>可用体验码</span><strong id="s-active">—</strong><span id="s-total">—</span></div><div class="stat"><span>剩余可查</span><strong id="s-left">—</strong><span>首 · 可用码合计</span></div><div class="stat"><span>今日已查</span><strong id="s-today">—</strong><span id="s-today-cost">—</span></div><div class="stat"><span>累计估算花费</span><strong id="s-cost">—</strong><span id="s-used">—</span></div></section>
-<div class="toolbar"><input id="search" type="search" placeholder="搜索名字或体验码" aria-label="搜索名字或体验码"><select id="filter" aria-label="筛选状态"><option value="all">全部状态</option><option value="unused">未使用</option><option value="active">可用</option><option value="exhausted">已用完</option><option value="disabled">已停用</option></select><button id="refresh">刷新</button></div>
-<div class="table-box"><table><thead><tr><th>备注／领取人</th><th>体验码</th><th>额度</th><th>估算花费</th><th>最近使用</th><th>操作</th></tr></thead><tbody id="codes"></tbody></table><div id="empty" class="empty" hidden>没有符合条件的体验码</div></div>
-<section class="settings"><h2>旧版每日首数</h2><form id="settings-form"><label>旧版每天最多查（首）<input id="daily-songs" type="number" min="1" max="100000" step="1" required></label><button>保存旧版首数</button></form><p class="footer">仅适用于仍使用体验码的旧包。全站金额预算与暂停开关移到「安装用量」。</p></section>
-<p class="footer">用量每 10 秒更新。复制体验码后，可点「修改」备注领取人；未使用不代表尚未发放。</p></section>
+<div id="app" hidden><header><div class="wrap top"><div class="brand"><span class="brand-disc" aria-hidden="true"></span>番外 <small>管理工作台</small></div><nav class="tabs" role="tablist" aria-label="管理内容"><button id="tab-feedback" role="tab" aria-selected="true" aria-controls="feedback-panel">结果反馈 <span id="tab-feedback-count" class="count">0</span></button><button id="tab-installations" role="tab" aria-selected="false" aria-controls="installations-panel">安装用量</button><button id="tab-retention" role="tab" aria-selected="false" aria-controls="retention-panel">留存</button><button id="tab-waitlist" role="tab" aria-selected="false" aria-controls="waitlist-panel">申请 <span id="tab-waitlist-count" class="count">0</span></button></nav><div class="top-right"><span class="sync"><span class="status-dot"></span><span id="global-sync">正在同步</span></span><button id="logout" class="quiet">退出</button></div></div></header><main class="wrap">
+<section id="retention-panel" role="tabpanel" aria-labelledby="tab-retention" hidden>
+  <div class="intro section-head"><div><h1>留存</h1><p id="r-lead" class="lead">正在更新…</p></div><button id="retention-refresh">刷新</button></div>
+  <section class="stats" aria-label="留存概览"><div class="stat"><span class="q">最近 7 天打开过</span><strong id="r-active">—</strong><span id="r-installs">—</span></div><div class="stat"><span class="q">装了以后查过歌</span><strong id="r-lookup">—</strong><span id="r-lookup-share">—</span></div><div class="stat"><span class="q">读到过故事</span><strong id="r-story">—</strong><span id="r-story-share">—</span></div><div class="stat"><span class="q">隔天以后又回来</span><strong id="r-back">—</strong><span id="r-back-share">—</span></div></section>
+  <section class="block"><h2>查歌结果</h2><p id="r-outcome-total" class="muted">—</p><div id="r-bar" class="bar"></div><div id="r-legend" class="legend"></div></section>
+  <section class="block"><h2>新装的设备有没有回来</h2><p class="muted">按第一次打开那天分组。灰色的还没到时间，数字会再涨。</p>
+  <div class="table-box"><table><thead><tr><th>哪天装的</th><th>装了几台</th><th>第二天又打开</th><th>一周内又打开过</th></tr></thead><tbody id="retention-cohorts"></tbody></table><div id="retention-empty" class="empty" hidden>还没有数据（新版装上后开始记录）</div></div></section>
+  <section class="block"><h2>没再回来的设备</h2><p id="r-churn-summary" class="muted">—</p>
+  <div class="table-box"><table><thead><tr><th>设备</th><th>用了多久</th><th>最后一次查歌</th><th>走之前做了什么</th></tr></thead><tbody id="retention-churned"></tbody></table><div id="retention-churned-empty" class="empty" hidden>还没有三天以上没回来的设备</div></div></section>
+  <p class="footer" style="margin:28px 0 60px">只记打开、查歌、读故事这类动作，没有歌名，保留 90 天。<span id="retention-sync"></span></p>
+</section>
 <section id="installations-panel" role="tabpanel" aria-labelledby="tab-installations" hidden>
   <div class="intro section-head"><div><h1>安装用量</h1><p class="muted">按匿名使用编号查看。朋友主动提供编号后，可以添加备注。</p></div><button id="access-refresh">刷新</button></div>
-  <section class="stats" aria-label="安装用量概览"><div class="stat"><span>有记录的安装</span><strong id="a-total">—</strong><span id="a-active">—</span></div><div class="stat"><span>今日查找任务</span><strong id="a-today">—</strong><span id="a-outcomes">—</span></div><div class="stat"><span>近 7 日任务</span><strong id="a-week">—</strong><span id="a-week-cost">—</span></div><div class="stat"><span>全站本月估算</span><strong id="a-month-cost">—</strong><span id="a-flight">—</span></div></section>
-  <section class="settings"><div class="section-head"><h2>全站金额预算</h2><span id="budget-state" class="badge">—</span></div>
-    <p id="budget-meter" class="footer"></p><form id="budget-form"><label>每天金额（元，0 为不设）<input id="access-day-cost" type="number" min="0" max="100000" step="0.01" required></label><label>每月金额（元，0 为不设）<input id="access-month-cost" type="number" min="0" max="1000000" step="0.01" required></label><label>达到金额后<select id="access-budget-mode"><option value="pause">暂停新增付费调用</option><option value="alert">仅预警，继续查找</option></select></label><button class="primary">保存预算</button><button id="access-toggle" type="button">暂停官方服务</button></form>
-    <p id="budget-note" class="footer"></p><p class="footer">新版本不设累计或每日首数额度。费用含在途预留；超时等不确定费用按保守估算单独标记。金额暂停时仍可读已查结果并使用服务缓存；实际账单以服务商为准。</p>
+  <section class="stats" aria-label="安装用量概览"><div class="stat"><span>有记录的安装</span><strong id="a-total">—</strong><span id="a-active">—</span></div><div class="stat"><span>今日查找任务</span><strong id="a-today">—</strong><span id="a-outcomes">—</span></div><div class="stat"><span>近 7 日任务</span><strong id="a-week">—</strong><span id="a-week-cost">—</span></div><div class="stat"><span>DeepSeek 余额</span><strong id="a-balance">—</strong><span id="a-runway" hidden></span></div></section>
+  <section class="settings"><div class="section-head"><h2>查询费用预算</h2><span id="budget-state" class="badge">—</span></div>
+    <p id="budget-meter" class="footer"></p><form id="budget-form"><label>每个使用编号每天上限（元，0 为不设）<input id="access-day-cost" type="number" min="0" max="100000" step="0.01" required></label><button class="primary">保存上限</button><button id="access-toggle" type="button">暂停官方服务</button></form>
+    <p id="budget-note" class="footer"></p><p class="footer">费用为估算，实际账单以 DeepSeek 为准。到了每天上限的设备仍能读已查到的结果；标了「免上限」的不受限制。</p>
   </section>
-  <div class="toolbar"><input id="access-search" type="search" placeholder="搜索使用编号或备注" aria-label="搜索安装"><select id="access-filter" aria-label="安装状态"><option value="all">全部安装</option><option value="testing">测试中</option><option value="review">待观察</option><option value="disabled">已暂停</option></select></div>
+  <div class="toolbar"><input id="access-search" type="search" placeholder="搜索使用编号或备注" aria-label="搜索安装"><select id="access-filter" aria-label="安装状态"><option value="all">全部安装</option><option value="exempt">免上限</option><option value="testing">测试中</option><option value="review">待观察</option><option value="disabled">已暂停</option></select></div>
   <div class="table-box"><table><thead><tr><th>编号／备注</th><th>任务／完成情况</th><th>近 7 日估算</th><th>最近使用／版本</th><th>状态</th><th>操作</th></tr></thead><tbody id="access-rows"></tbody></table><div id="access-empty" class="empty" hidden>没有符合条件的安装</div></div>
   <p id="access-sync" class="footer" role="status">正在更新…</p>
+</section>
+<section id="waitlist-panel" role="tabpanel" aria-labelledby="tab-waitlist" hidden>
+  <div class="intro section-head"><div><h1>申请</h1><p class="muted">首页「申请测试」收到的申请。通过时会复制一段带 TestFlight 链接的话，发到对方邮箱。</p></div><button id="waitlist-refresh">刷新</button></div>
+  <section class="settings"><form id="testflight-form"><label>TestFlight 链接<input id="testflight-url" type="url" maxlength="300" placeholder="https://testflight.apple.com/join/…" spellcheck="false"></label><button class="primary">保存链接</button></form></section>
+  <div class="table-box"><table><thead><tr><th>时间</th><th>称呼</th><th>邮箱</th><th>平时用什么听歌</th><th>留言</th><th>状态</th><th>操作</th></tr></thead><tbody id="waitlist-rows"></tbody></table><div id="waitlist-empty" class="empty" hidden>还没有申请</div></div>
+  <p id="waitlist-sync" class="footer" role="status">正在更新…</p>
 </section>
 <section id="feedback-panel" role="tabpanel" aria-labelledby="tab-feedback">
   <div class="tool-filters" style="padding-top:18px" role="group" aria-label="案例分类">
@@ -79,35 +92,25 @@
   <p id="feedback-refresh-state" class="footer" role="status">正在更新…</p>
 </section>
 </main></div>
-<dialog id="create-dialog"><form id="create-form"><h2 id="create-title">新增体验码</h2><label><span id="new-label-title">备注／领取人</span><input id="new-label" maxlength="80" placeholder="例如：阿明" required></label><div class="dialog-grid"><label>每张可查（首）<input id="new-total" type="number" min="1" max="100000" value="10" required></label><label id="new-count-label">生成几张<input id="new-count" type="number" min="1" max="100" value="1" required></label></div><p id="create-hint" class="hint">批量生成时会在备注后加编号。</p><div class="error" role="alert"></div><div class="dialog-actions"><button type="button" data-close>取消</button><button class="primary">生成体验码</button></div></form></dialog>
-<dialog id="result-dialog" aria-labelledby="result-title"><form method="dialog"><h2 id="result-title">体验码已生成</h2><p id="result-summary" class="hint"></p><label>本次生成的体验码<textarea id="batch-result" rows="8" readonly spellcheck="false"></textarea></label><p class="hint">每行依次为备注、体验码、可查首数，可整批复制到表格。</p><p id="batch-copy-status" class="hint" role="status"></p><div class="dialog-actions"><button value="close">完成</button><button id="copy-batch" type="button" class="primary">复制全部</button></div></form></dialog>
-<dialog id="edit-dialog"><form id="edit-form"><h2>修改体验码</h2><p id="edit-code" class="code"></p><label>备注／领取人<input id="edit-label" maxlength="80" required></label><label>剩余可查（首）<input id="edit-left" type="number" min="0" max="100000" required></label><p id="edit-history" class="hint"></p><div class="error" role="alert"></div><div class="dialog-actions"><button type="button" data-close>取消</button><button class="primary">保存</button></div></form></dialog>
 <dialog id="installation-dialog" aria-labelledby="installation-title"><form id="installation-form"><h2 id="installation-title">安装用量</h2><p id="installation-id" class="code"></p><label>朋友备注<input id="installation-note" maxlength="80" placeholder="只在对方主动提供编号后备注"></label><div class="installation-flags"><label><input id="installation-testing" type="checkbox">测试中</label><label><input id="installation-review" type="checkbox">待观察</label><label><input id="installation-disabled" type="checkbox">暂停此安装</label></div><div class="table-box"><table><thead><tr><th>日期</th><th>任务</th><th>完成／失败</th><th>调用／失败</th><th>估算花费</th></tr></thead><tbody id="installation-days"></tbody></table></div><p class="hint">显示近 14 日；用量明细保留 90 天。失败调用与失败任务分别统计，不据用量自动认定异常。</p><div class="error" role="alert"></div><div class="dialog-actions"><button type="button" data-close>取消</button><button class="primary">保存</button></div></form></dialog>
-<dialog id="copy-dialog"><h2>复制排查资料</h2><p class="muted">请复制下方已选中的完整内容。</p><textarea id="copy-brief" class="copy-fallback" readonly></textarea><div class="dialog-actions"><button data-close>完成</button></div></dialog>
+<dialog id="copy-dialog"><h2 id="copy-title">复制排查资料</h2><p class="muted">请复制下方已选中的完整内容。</p><textarea id="copy-brief" class="copy-fallback" readonly></textarea><div class="dialog-actions"><button data-close>完成</button></div></dialog>
 <div id="toast" class="toast" role="status" hidden></div>
 <script>
 'use strict';
-const $=s=>document.querySelector(s);let passes=[],stats={},editing='',refreshing=false,timer,toastTimer,queuedTabRefresh=false,activeTab='feedback',feedbackCases=[],filteredCases=[],selectedCase=null,feedbackCategory='problems',installations=[],accessBudget={},editingInstallation='';
-const money=n=>'¥'+Number(n||0).toFixed(2),left=p=>Math.max(0,p.total-p.used),usable=p=>!p.disabled&&left(p)>0;
+const $=s=>document.querySelector(s);let refreshing=false,timer,countTimer,toastTimer,queuedTabRefresh=false,activeTab='feedback',feedbackCases=[],filteredCases=[],selectedCase=null,feedbackCategory='problems',installations=[],accessBudget={},editingInstallation='',waitlist=[],testflightURL='',copiedFor={};
+// Open management.html from disk with ?demo (or ?demo=installations|retention|waitlist) to see sample data.
+const demo=location.protocol==='file:'&&new URLSearchParams(location.search).has('demo');
+const money=n=>'¥'+Number(n||0).toFixed(2);
 function toast(s){$('#toast').textContent=s;$('#toast').hidden=false;clearTimeout(toastTimer);toastTimer=setTimeout(()=>$('#toast').hidden=true,3200)}
-function loggedOut(){clearInterval(timer);detailRequest++;$('#app').hidden=true;$('#login').hidden=false;passes=[];installations=[];accessBudget={};$('#access-rows').replaceChildren();$('#installation-note').value='';feedbackCases=[];filteredCases=[];selectedCase=null;$('#codes').replaceChildren();$('#feedback-cases').replaceChildren();$('#feedback-history').replaceChildren();$('#feedback-result').replaceChildren();$('#feedback-diagnostics').replaceChildren();$('#feedback-raw').textContent='';$('#feedback-internal-note').value='';$('#batch-result').value='';$('#result-summary').textContent='';$('#copy-brief').value='';$('#feedback-detail').hidden=true;document.querySelectorAll('dialog[open]').forEach(d=>d.close())}
-async function api(action,body={}){const res=await fetch('/manage/api/'+action,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body),credentials:'same-origin',cache:'no-store'});const data=await res.json();if(!res.ok){if(res.status===401&&action!=='login')loggedOut();throw new Error(data.error?.message||'操作未完成，请重试')}return data}
+function loggedOut(){clearInterval(timer);clearInterval(countTimer);detailRequest++;$('#app').hidden=true;$('#login').hidden=false;installations=[];accessBudget={};waitlist=[];testflightURL='';$('#access-rows').replaceChildren();$('#waitlist-rows').replaceChildren();$('#testflight-url').value='';$('#installation-note').value='';feedbackCases=[];filteredCases=[];selectedCase=null;$('#feedback-cases').replaceChildren();$('#feedback-history').replaceChildren();$('#feedback-result').replaceChildren();$('#feedback-diagnostics').replaceChildren();$('#feedback-raw').textContent='';$('#feedback-internal-note').value='';$('#copy-brief').value='';$('#feedback-detail').hidden=true;document.querySelectorAll('dialog[open]').forEach(d=>d.close())}
+async function api(action,body={}){if(demo)return demoAPI(action,body);const res=await fetch('/manage/api/'+action,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body),credentials:'same-origin',cache:'no-store'});const data=await res.json();if(!res.ok){if(res.status===401&&action!=='login')loggedOut();throw new Error(data.error?.message||'操作未完成，请重试')}return data}
 function el(tag,text,cls){const n=document.createElement(tag);if(text!==undefined)n.textContent=text;if(cls)n.className=cls;return n}
-function render(){const query=$('#search').value.trim().toLowerCase(),filter=$('#filter').value;const filtered=passes.filter(p=>(p.label+' '+p.code).toLowerCase().includes(query)).filter(p=>filter==='all'||filter==='unused'&&!p.used&&!p.disabled||filter==='active'&&usable(p)||filter==='exhausted'&&!p.disabled&&!left(p)||filter==='disabled'&&p.disabled);const rows=filtered.map(p=>{const tr=el('tr'),name=el('td'),who=el('div');who.append(el('strong',p.label));name.append(who,el('span',p.disabled?'已停用':!left(p)?'已用完':!p.used?'未使用':'使用中','badge'+(p.disabled?' off':p.used?' used':'')));const code=el('td');code.append(el('span',p.code,'code'));const quota=el('td');quota.append(el('strong','剩 '+left(p)+' 首'),el('small','已用 '+p.used+' / 共 '+p.total+' 首'));const cost=el('td',money(p.costCNY));cost.append(el('small',(p.devices?.length||0)+' 台设备'));const recent=el('td',p.lastUsed&&!p.lastUsed.startsWith('0001')?new Date(p.lastUsed).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit'}):'还没用过');const actions=el('td'),buttons=el('div',undefined,'actions');[['复制',()=>copy(p.code)],['修改',()=>edit(p)], [p.disabled?'恢复':'停用',()=>toggle(p)]].forEach(([text,fn])=>{const b=el('button',text);b.onclick=fn;buttons.append(b)});actions.append(buttons);tr.append(name,code,quota,cost,recent,actions);return tr});$('#codes').replaceChildren(...rows);$('#empty').hidden=rows.length>0;$('#s-active').textContent=passes.filter(usable).length;$('#s-total').textContent='共 '+passes.length+' 张';$('#s-left').textContent=passes.filter(usable).reduce((sum,p)=>sum+left(p),0);const day=new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Shanghai'}).format(new Date()),today=stats.days?.[day]||{};$('#s-today').textContent=today.songs||0;$('#s-today-cost').textContent=money(today.costCNY)+' / '+money(stats.dailyCostCNY);$('#s-cost').textContent=money(stats.costCNY);$('#s-used').textContent='累计已查 '+stats.songsUsed+' 首';if(!$('#settings-form').contains(document.activeElement)){$('#daily-songs').value=stats.dailySongs}}
-async function refresh(throwError=false){if(activeTab==='feedback')return refreshFeedback(throwError);if(activeTab==='installations')return refreshAccess(throwError);if(refreshing)return;refreshing=true;try{const data=await Promise.all([api('list'),api('stats')]);passes=data[0];stats=data[1];$('#login').hidden=true;$('#app').hidden=false;render();$('#refresh-state').replaceChildren(el('span',undefined,'status-dot'),document.createTextNode('已更新 '+new Date().toLocaleTimeString('zh-CN',{hour12:false})+' · 每 10 秒同步'));}catch(e){$('#refresh-state').textContent='更新失败 · '+e.message;if(throwError)throw e}finally{refreshing=false;if(queuedTabRefresh){queuedTabRefresh=false;refresh()}}}
-function start(){clearInterval(timer);timer=setInterval(()=>{if(!document.hidden&&!document.querySelector('dialog[open]'))refresh()},10000)}
-async function copy(code){try{await navigator.clipboard.writeText(code);toast('已复制 '+code)}catch{toast('复制失败，请长按体验码复制')}}
-function edit(p){editing=p.code;$('#edit-code').textContent=p.code;$('#edit-label').value=p.label;$('#edit-left').value=left(p);$('#edit-history').textContent='已用 '+p.used+' 首、估算花费 '+money(p.costCNY)+'，修改额度保留使用记录。';$('#edit-dialog .error').textContent='';$('#edit-dialog').showModal()}
-async function toggle(p){if(!p.disabled&&!confirm('停用「'+p.label+'」？朋友将暂停使用这张码。'))return;try{await api('grant',{code:p.code,disabled:!p.disabled});await refresh(true);toast(p.disabled?'已恢复':'已停用')}catch(e){toast(e.message)}}
+async function refresh(throwError=false){if(activeTab==='feedback')return refreshFeedback(throwError);if(activeTab==='installations')return refreshAccess(throwError);if(activeTab==='retention')return refreshRetention(throwError);return refreshWaitlist(throwError)}
+function start(){clearInterval(timer);timer=setInterval(()=>{if(!document.hidden&&!document.querySelector('dialog[open]'))refresh()},10000);clearInterval(countTimer);waitlistCount();countTimer=setInterval(()=>{if(!document.hidden&&activeTab!=='waitlist')waitlistCount()},60000)}
 async function submit(form,work){const b=form.querySelector('button.primary')||form.querySelector('button');if(b.disabled)return;b.disabled=true;try{await work()}finally{b.disabled=false}}
 $('#login-form').onsubmit=async e=>{e.preventDefault();$('#login-error').textContent='';await submit(e.currentTarget,async()=>{try{await api('login',{password:$('#password').value});$('#password').value='';await refresh(true);start()}catch(err){$('#login-error').textContent=err.message}})};
 $('#logout').onclick=async()=>{try{await api('logout');loggedOut()}catch(e){toast(e.message)}};
-function openCreate(batch){$('#create-title').textContent=batch?'批量新增体验码':'新增体验码';$('#new-label-title').textContent=batch?'备注前缀':'备注／领取人';$('#new-label').value='';$('#new-label').placeholder=batch?'例如：首批体验':'例如：阿明';$('#new-count').value=batch?'10':'1';$('#new-count-label').hidden=!batch;$('#create-hint').hidden=!batch;$('#create-hint').textContent='一次最多生成 100 张，备注自动加编号，例如：首批体验-01。';$('#create-dialog .error').textContent='';$('#create-dialog').showModal()}
-$('#create').onclick=()=>openCreate(false);$('#create-batch').onclick=()=>openCreate(true);document.querySelectorAll('[data-close]').forEach(b=>b.onclick=()=>b.closest('dialog').close());
-$('#create-form').onsubmit=async e=>{e.preventDefault();await submit(e.currentTarget,async()=>{let made;const label=$('#new-label').value.trim();try{made=await api('new',{label,total:Number($('#new-total').value),count:Number($('#new-count').value)})}catch(err){$('#create-dialog .error').textContent=err.message;return}$('#create-dialog').close();$('#filter').value='all';$('#search').value=label;$('#batch-copy-status').textContent='';$('#result-title').textContent='已生成 '+made.length+' 张体验码';$('#result-summary').textContent='每张可查 '+made[0].total+' 首，共 '+made.reduce((sum,p)=>sum+p.total,0)+' 首。';$('#batch-result').value=made.map(p=>[p.label,p.code,p.total+' 首'].join('\t')).join('\n');$('#result-dialog').showModal();await refresh()})};
-$('#copy-batch').onclick=async()=>{try{await navigator.clipboard.writeText($('#batch-result').value);$('#batch-copy-status').textContent='已复制本批全部体验码。'}catch{$('#batch-result').focus();$('#batch-result').select();$('#batch-copy-status').textContent='请复制已选中的整批体验码。'}};
-$('#edit-form').onsubmit=async e=>{e.preventDefault();await submit(e.currentTarget,async()=>{try{await api('grant',{code:editing,label:$('#edit-label').value,remaining:Number($('#edit-left').value)});$('#edit-dialog').close();await refresh(true);toast('已保存')}catch(err){$('#edit-dialog .error').textContent=err.message}})};
-$('#settings-form').onsubmit=async e=>{e.preventDefault();await submit(e.currentTarget,async()=>{try{await api('config',{dailySongs:Number($('#daily-songs').value)});await refresh(true);toast('旧版每日首数已保存')}catch(err){toast(err.message)}})};
+document.querySelectorAll('[data-close]').forEach(b=>b.onclick=()=>b.closest('dialog').close());
 
 
 const reasonNames={story:'故事有误',relation:'关联不对',artwork:'封面不对／缺图',missing:'没找到故事',loading:'加载异常',other:'其他'},statusNames={new:'待查看',done:'已处理',wontfix:'暂不处理'};
@@ -116,8 +119,8 @@ const dateKey=s=>s?new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Shanghai'}).f
 for(const [value,name] of Object.entries(reasonNames)){const o=el('option',name);o.value=value;$('#feedback-reason').append(o)}
 let detailRequest=0,savingCase=false,selectedSummaryTime='',requestedCaseID='';
 function dirtyCase(){return selectedCase&&($('#feedback-internal-note').value!==(selectedCase.internalNote||'')||$('#feedback-detail-status').value!==selectedCase.status)}
-function chooseTab(name){activeTab=name;for(const tab of ['codes','feedback','installations']){$('#'+tab+'-panel').hidden=tab!==name;$('#tab-'+tab).setAttribute('aria-selected',String(tab===name))}if(refreshing)queuedTabRefresh=true;else refresh()}
-$('#tab-installations').onclick=()=>chooseTab('installations');$('#tab-codes').onclick=()=>chooseTab('codes');$('#tab-feedback').onclick=()=>chooseTab('feedback');
+function chooseTab(name){activeTab=name;for(const tab of ['feedback','installations','retention','waitlist']){$('#'+tab+'-panel').hidden=tab!==name;$('#tab-'+tab).setAttribute('aria-selected',String(tab===name))}if(refreshing)queuedTabRefresh=true;else refresh()}
+$('#tab-installations').onclick=()=>chooseTab('installations');$('#tab-retention').onclick=()=>chooseTab('retention');$('#retention-refresh').onclick=()=>refresh();$('#tab-waitlist').onclick=()=>chooseTab('waitlist');$('#waitlist-refresh').onclick=()=>refresh();$('#tab-feedback').onclick=()=>chooseTab('feedback');
 async function refreshFeedback(throwError=false){
   if(refreshing)return;refreshing=true;
   try{
@@ -271,7 +274,7 @@ function brief(c){
 $('#feedback-copy').onclick=async()=>{
   if(!selectedCase)return;const text=brief(selectedCase);
   try{await navigator.clipboard.writeText(text);toast('已复制，可粘贴给 Codex 或 Claude 排查')}
-  catch{$('#copy-brief').value=text;$('#copy-dialog').showModal();$('#copy-brief').focus();$('#copy-brief').select()}
+  catch{$('#copy-title').textContent='复制排查资料';$('#copy-brief').value=text;$('#copy-dialog').showModal();$('#copy-brief').focus();$('#copy-brief').select()}
 };
 document.addEventListener('keydown',async e=>{
   if(activeTab!=='feedback'||$('#app').hidden||document.querySelector('dialog[open]')||e.target.closest('input,textarea,select,summary,a')||e.metaKey||e.ctrlKey||e.altKey)return;
@@ -301,23 +304,138 @@ for(const button of document.querySelectorAll('[data-category]'))button.onclick=
 
 function accessDates(n){return Array.from({length:n},(_,i)=>dateKey(new Date(Date.now()-i*86400000)))}
 function accessSum(p,days){const result={lookups:0,costCNY:0,success:0,failed:0,calls:0,callErrors:0,uncertainCNY:0};for(const day of days){const usage=p.usage?.[day]||{};for(const key of Object.keys(result))result[key]+=Number(usage[key]||0)}return result}
+const kindNames={dev:'开发',legacy:'旧版'};
 function accessStatus(p){return p.disabled?'已暂停':p.review?'待观察':p.testing?'测试中':'使用开放'}
 function renderAccess(){
   const days=accessDates(7),query=$('#access-search').value.trim().toLowerCase(),filter=$('#access-filter').value;
   const list=installations.filter(p=>(p.id+' '+(p.note||'')).toLowerCase().includes(query)).filter(p=>filter==='all'||p[filter]);
-  const rows=list.map(p=>{const tr=el('tr'),name=el('td'),heading=el('div');heading.append(el('strong',p.note||p.id),el('small',p.note?p.id:'匿名安装'));name.append(heading);const day=accessSum(p,days.slice(0,1)),week=accessSum(p,days),tasks=el('td','今日 '+day.lookups+' · 7 日 '+week.lookups);tasks.append(el('small','7 日完成 '+week.success+' · 未完成 '+week.failed));const cost=el('td',money(week.costCNY));cost.append(el('small','不确定 '+money(week.uncertainCNY)));const recent=el('td',p.lastUsed&&!p.lastUsed.startsWith('0001')?dateText(p.lastUsed):'尚未查找');recent.append(el('small',p.build||'版本待回报'));const state=el('td');state.append(el('span',accessStatus(p),'badge'+(p.disabled?' off':p.review?' used':'')));if(p.inFlight)state.append(el('small',p.inFlight+' 个调用在途'));const actions=el('td'),buttons=el('div',undefined,'actions');for(const [text,fn]of [['详情／备注',()=>openInstallation(p)],[p.disabled?'恢复':'暂停',()=>toggleInstallation(p)]]){const b=el('button',text);b.onclick=fn;buttons.append(b)}actions.append(buttons);tr.append(name,tasks,cost,recent,state,actions);return tr});$('#access-rows').replaceChildren(...rows);$('#access-empty').hidden=rows.length>0;
+  const rows=list.map(p=>{const tr=el('tr'),name=el('td'),heading=el('div');heading.append(el('strong',p.note||p.id),el('small',p.note?p.id:'匿名安装'));name.append(heading);const day=accessSum(p,days.slice(0,1)),week=accessSum(p,days),tasks=el('td','今日 '+day.lookups+' · 7 日 '+week.lookups);tasks.append(el('small','7 日完成 '+week.success+' · 未完成 '+week.failed));const cost=el('td',money(week.costCNY));cost.append(el('small','不确定 '+money(week.uncertainCNY)));const recent=el('td',p.lastUsed&&!p.lastUsed.startsWith('0001')?dateText(p.lastUsed):'尚未查找');recent.append(el('small',p.build||'版本待回报'));const state=el('td'),badges=el('div',undefined,'badges');badges.append(el('span',accessStatus(p),'badge'+(p.disabled?' off':p.review?' used':'')));if(kindNames[p.kind])badges.append(el('span',kindNames[p.kind],'badge kind-'+p.kind));state.append(badges);if(p.exempt)state.append(el('small','免上限'));else if(p.searchBudgetPaused)state.append(el('small','付费查找暂停'));if(p.inFlight)state.append(el('small',p.inFlight+' 个调用在途'));const actions=el('td'),buttons=el('div',undefined,'actions');for(const [text,fn]of [['详情／备注',()=>openInstallation(p)],[p.exempt?'取消免上限':'免上限',()=>toggleExempt(p)],[p.disabled?'恢复':'暂停',()=>toggleInstallation(p)]]){const b=el('button',text);b.onclick=fn;buttons.append(b)}actions.append(buttons);tr.append(name,tasks,cost,recent,state,actions);return tr});$('#access-rows').replaceChildren(...rows);$('#access-empty').hidden=rows.length>0;
   let todayTasks=0,weekTasks=0,weekCost=0,success=0,failed=0;for(const p of installations){const d=accessSum(p,days.slice(0,1)),w=accessSum(p,days);todayTasks+=d.lookups;weekTasks+=w.lookups;weekCost+=w.costCNY;success+=d.success;failed+=d.failed}
-  $('#a-total').textContent=installations.length;$('#a-active').textContent='近 7 日使用 '+installations.filter(p=>accessSum(p,days).lookups>0).length+' 个';$('#a-today').textContent=todayTasks;$('#a-outcomes').textContent='完成 '+success+' · 未完成 '+failed;$('#a-week').textContent=weekTasks;$('#a-week-cost').textContent='估算 '+money(weekCost);$('#a-month-cost').textContent=money(accessBudget.monthSpent);$('#a-flight').textContent=accessBudget.inFlight+' 个调用在途';
-  const state=!accessBudget.enabled?'已手动暂停':accessBudget.reached?(accessBudget.mode==='alert'?'已达金额，继续开放':'已达金额，暂停付费'):'服务开放中';$('#budget-state').textContent=state;$('#budget-state').className='badge'+(!accessBudget.enabled||accessBudget.paused?' off':'');$('#budget-meter').textContent='今日 '+money(accessBudget.daySpent)+' ＋ 在途 '+money(accessBudget.dayReserved)+' · 本月 '+money(accessBudget.monthSpent)+' ＋ 在途 '+money(accessBudget.monthReserved);$('#budget-note').textContent=accessBudget.note||'';$('#access-toggle').textContent=accessBudget.enabled?'暂停官方服务':'恢复官方服务';
-  if(!$('#budget-form').contains(document.activeElement)){$('#access-day-cost').value=accessBudget.dailyCostCNY;$('#access-month-cost').value=accessBudget.monthlyCostCNY;$('#access-budget-mode').value=accessBudget.mode}
+  $('#a-total').textContent=installations.length;$('#a-active').textContent='近 7 日使用 '+installations.filter(p=>accessSum(p,days).lookups>0).length+' 个';$('#a-today').textContent=todayTasks;$('#a-outcomes').textContent='完成 '+success+' · 未完成 '+failed;$('#a-week').textContent=weekTasks;$('#a-week-cost').textContent='估算 '+money(weekCost);
+  // DeepSeek is prepaid: how long the balance lasts at the last seven days' pace.
+  const balance=accessBudget.balanceCNY,perDay=(accessBudget.weekSpentCNY||0)/7,runway=balance!=null&&perDay>0?Math.floor(balance/perDay):null;$('#a-balance').textContent=balance==null?'—':money(balance);$('#a-balance').title=accessBudget.balanceCheckedAt?'读取于 '+dateText(accessBudget.balanceCheckedAt):'';$('#a-runway').hidden=runway===null;$('#a-runway').textContent=runway===null?'':runway<1?'按近 7 天用量撑不过一天':runway>365?'按近 7 天用量能用一年以上':'按近 7 天用量约还能用 '+runway+' 天';
+  $('#budget-state').textContent=accessBudget.enabled?'服务开放中':'已手动暂停';$('#budget-state').className='badge'+(accessBudget.enabled?'':' off');$('#budget-meter').textContent='全站今日合计 '+money(accessBudget.daySpent)+' ＋ 在途 '+money(accessBudget.dayReserved)+' · 本月 '+money(accessBudget.monthSpent);$('#budget-note').textContent=accessBudget.note||'';$('#access-toggle').textContent=accessBudget.enabled?'暂停官方服务':'恢复官方服务';
+  if(!$('#budget-form').contains(document.activeElement)){$('#access-day-cost').value=accessBudget.dailyCostCNY}
 }
+async function toggleExempt(p){try{await api('installation-update',{id:p.id,exempt:!p.exempt});await refresh(true);toast(p.exempt?'已恢复每天上限':'已设为免上限')}catch(e){toast(e.message)}}
 async function refreshAccess(throwError=false){if(refreshing)return;refreshing=true;try{const data=await Promise.all([api('installations'),api('budget')]);if(activeTab!=='installations')return;installations=data[0];accessBudget=data[1];$('#login').hidden=true;$('#app').hidden=false;renderAccess();const time=new Date().toLocaleTimeString('zh-CN',{hour12:false});$('#access-sync').textContent='已同步 '+time+' · 每 10 秒更新 · 用量保留 90 天';$('#global-sync').textContent='已同步 '+time}catch(e){$('#access-sync').textContent='更新失败 · '+e.message;if(throwError)throw e}finally{refreshing=false;if(queuedTabRefresh){queuedTabRefresh=false;refresh()}}}
 function openInstallation(p){editingInstallation=p.id;$('#installation-title').textContent=p.note||'安装用量';$('#installation-id').textContent=p.id;$('#installation-note').value=p.note||'';for(const flag of ['testing','review','disabled'])$('#installation-'+flag).checked=!!p[flag];$('#installation-form .error').textContent='';$('#installation-days').replaceChildren(...accessDates(14).map(day=>{const u=accessSum(p,[day]),tr=el('tr');tr.append(el('td',day),el('td',u.lookups),el('td',u.success+' / '+u.failed),el('td',u.calls+' / '+u.callErrors),el('td',money(u.costCNY)+(u.uncertainCNY?'（含不确定 '+money(u.uncertainCNY)+'）':'')));return tr}));$('#installation-dialog').showModal()}
 async function toggleInstallation(p){if(!p.disabled&&!confirm('暂停「'+(p.note||p.id)+'」的官方查找？可随时恢复。'))return;try{await api('installation-update',{id:p.id,disabled:!p.disabled});await refresh(true);toast(p.disabled?'已恢复':'已暂停')}catch(e){toast(e.message)}}
 $('#installation-form').onsubmit=async e=>{e.preventDefault();await submit(e.currentTarget,async()=>{try{await api('installation-update',{id:editingInstallation,note:$('#installation-note').value,testing:$('#installation-testing').checked,review:$('#installation-review').checked,disabled:$('#installation-disabled').checked});$('#installation-dialog').close();await refresh(true);toast('安装备注与状态已保存')}catch(e){$('#installation-form .error').textContent=e.message}})};
-$('#budget-form').onsubmit=async e=>{e.preventDefault();await submit(e.currentTarget,async()=>{try{await api('config',{dailyCostCNY:Number($('#access-day-cost').value),monthlyCostCNY:Number($('#access-month-cost').value),budgetMode:$('#access-budget-mode').value});await refresh(true);toast('全站金额预算已保存')}catch(e){toast(e.message)}})};
+$('#budget-form').onsubmit=async e=>{e.preventDefault();await submit(e.currentTarget,async()=>{try{await api('config',{dailyCostCNY:Number($('#access-day-cost').value)});await refresh(true);toast('每天上限已保存')}catch(e){toast(e.message)}})};
 $('#access-toggle').onclick=async()=>{if(accessBudget.enabled&&!confirm('暂停全站官方查找？已有结果仍留在手机，可随时恢复服务。'))return;try{await api('config',{enabled:!accessBudget.enabled});await refresh(true)}catch(e){toast(e.message)}};
 $('#access-search').oninput=renderAccess;$('#access-filter').onchange=renderAccess;$('#access-refresh').onclick=()=>refresh();
 
-$('#search').oninput=render;$('#filter').onchange=render;$('#refresh').onclick=()=>refresh();document.addEventListener('visibilitychange',()=>{if(!document.hidden&&!$('#app').hidden)refresh()});refresh().then(start);
-</script></body></html>
+</script>
+<script>
+// ---------- 留存 ----------
+function pct(n,d){return d?Math.round(n*100/d)+'%':'—'}
+// 74% reads as 四分之三 when it is that close; otherwise the percentage.
+function share(n,d){if(!d)return '';if(!n)return '没有人';const p=n/d;for(const [v,w]of [[1,'全部'],[0.9,'九成'],[0.8,'五分之四'],[0.75,'四分之三'],[2/3,'三分之二'],[0.6,'六成'],[0.5,'一半'],[0.4,'四成'],[1/3,'三分之一'],[0.25,'四分之一'],[0.2,'五分之一'],[0.1,'一成']])if(Math.abs(p-v)<=0.025)return w;return pct(n,d)+' '}
+const dayName=d=>{const [,m,day]=String(d).split('-');return Number(m)+' 月 '+Number(day)+' 日'};
+const outcomeKinds=[['story','查到故事','c-story'],['cards','只找到相关作品','c-rel'],['empty','什么都没找到','c-none'],['failed','出错','c-fail']];
+const lastLookupNames={failed:['出错','r-fail'],waiting:['没等到结果','r-wait'],none:['没查过','r-none'],story:['查到故事','r-story'],cards:['只找到相关作品','r-none'],empty:['什么都没找到','r-none'],unknown:['不清楚','r-none']};
+function renderRetention(r){
+  const total=r.installs||0;
+  $('#r-lead').textContent=total?'最近 7 天有 '+(r.active7||0)+' 台设备打开过番外。装了的人里，'+share(r.lookedUp||0,total)+'查过歌，'+share(r.cameBack||0,total)+'隔天以后又回来过。':'60 天里还没有设备打开过番外。';
+  $('#r-active').textContent=(r.active7||0)+' 台';$('#r-installs').textContent='60 天内一共装过 '+total+' 台';
+  for(const [id,n]of [['lookup',r.lookedUp],['story',r.readStory],['back',r.cameBack]]){$('#r-'+id).textContent=(n||0)+' 台';$('#r-'+id+'-share').textContent='占 '+pct(n||0,total)}
+  const out=r.outcomes||{},sum=Object.values(out).reduce((a,b)=>a+b,0),other=sum-outcomeKinds.reduce((a,[k])=>a+(out[k]||0),0);
+  const segments=outcomeKinds.map(([k,name,c])=>[out[k]||0,name,c]);if(other>0)segments.push([other,'其他','c-other']);
+  $('#r-outcome-total').textContent=sum?'60 天内一共查了 '+sum+' 次。':'60 天内还没有查过歌。';$('#r-bar').hidden=$('#r-legend').hidden=!sum;
+  $('#r-bar').replaceChildren(...segments.filter(s=>s[0]>0).map(([n,name,c])=>{const i=el('i',undefined,c);i.style.width=(n*100/sum)+'%';i.title=name+' '+n+' 次';return i}));
+  $('#r-legend').replaceChildren(...segments.map(([n,name,c])=>el('span',name+' '+n+' 次（'+pct(n,sum)+'）',c)));
+  const cohorts=r.cohorts||[];$('#retention-empty').hidden=cohorts.length>0;
+  $('#retention-cohorts').replaceChildren(...cohorts.map(c=>{const tr=el('tr'),age=c.age??99;let d1,week;
+    if(age<1){d1=el('td','明天才知道','unripe');week=el('td','—','unripe')}
+    else{d1=el('td',c.d1+' 台');if(age<7){week=el('td',c.back7+' 台','unripe');week.append(el('small','还差 '+(7-age)+' 天'))}else week=el('td',c.back7+' 台')}
+    tr.append(el('td',dayName(c.day)),el('td',c.installs),d1,week);return tr}));
+  const ended=r.churnedEnded||{},parts=[['failed','最后一次查歌出错的'],['waiting','查了没等到结果就走的'],['none','从没查过歌的'],['empty','最后什么都没找到的'],['cards','最后只找到相关作品的'],['story','最后查到故事的'],['unknown','最后结果不清楚的']].filter(([k])=>ended[k]).map(([k,t])=>t+' '+ended[k]+' 台');
+  const churned=r.churned||[];
+  $('#r-churn-summary').textContent=r.churnedTotal?r.churnedTotal+' 台（三天以上没打开）。'+parts.join('，')+'。'+(churned.length<r.churnedTotal?'下面列出 '+churned.length+' 台，出错的在前。':''):'还没有三天以上没打开的设备。';
+  $('#retention-churned-empty').hidden=churned.length>0;
+  $('#retention-churned').replaceChildren(...churned.map(c=>{const tr=el('tr'),who=el('td',undefined,'n'),used=el('td',undefined,'n'),end=el('td'),steps=el('td',undefined,'steps');
+    who.append(document.createTextNode(c.inst),el('br'),el('span',c.version||'版本未知','muted'));
+    used.append(document.createTextNode(c.days+' 天，'+(c.lookups?'查了 '+c.lookups+' 首':'没查过歌')),el('br'),el('span','最后一次 '+dayName(c.last),'muted'));
+    const [label,cls]=lastLookupNames[c.lastLookup]||lastLookupNames.unknown;end.append(el('span',label,'result '+cls));
+    (c.steps||[]).forEach((s,i)=>{if(i)steps.append(document.createTextNode(' → '));steps.append(s.startsWith('查歌出错')?el('b',s):document.createTextNode(s))});steps.title=(c.lastSeen||[]).join('\n');
+    tr.append(who,used,end,steps);return tr}));
+}
+async function refreshRetention(throwError=false){if(refreshing)return;refreshing=true;try{const r=await api('retention');if(activeTab!=='retention')return;$('#login').hidden=true;$('#app').hidden=false;renderRetention(r);
+const time=new Date().toLocaleTimeString('zh-CN',{hour12:false});$('#retention-sync').textContent='已同步 '+time+'。';$('#global-sync').textContent='已同步 '+time}catch(e){$('#retention-sync').textContent='更新失败 · '+e.message;if(throwError)throw e}finally{refreshing=false;if(queuedTabRefresh){queuedTabRefresh=false;refresh()}}}
+
+// ---------- 申请 ----------
+const platformNames={apple:'Apple Music',qq:'QQ 音乐',netease:'网易云音乐',other:'其他'},waitStates={pending:['待处理','badge wait'],approved:['已通过','badge'],declined:['未通过','badge used']};
+const shortTime=s=>new Date(s).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai',month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit',hour12:false});
+const inviteText=e=>e.name+'你好，番外的 TestFlight 测试链接：'+testflightURL;
+async function copyText(text,title){try{await navigator.clipboard.writeText(text);return true}catch{$('#copy-title').textContent=title;$('#copy-brief').value=text;$('#copy-dialog').showModal();$('#copy-brief').focus();$('#copy-brief').select();return false}}
+function markCopied(id,text){copiedFor[id]=text;renderWaitlist();setTimeout(()=>{if(copiedFor[id]===text){delete copiedFor[id];renderWaitlist()}},3000)}
+function renderWaitlist(){
+  $('#tab-waitlist-count').textContent=waitlist.filter(e=>e.status==='pending').length;
+  const rows=waitlist.map(e=>{const tr=el('tr'),[label,cls]=waitStates[e.status]||[e.status,'badge used'],state=el('td'),actions=el('td'),buttons=el('div',undefined,'actions');
+    state.append(el('span',label,cls));if(e.decidedAt)state.append(el('small',shortTime(e.decidedAt)));
+    const list=[[e.status==='approved'?'再复制邀请':'通过',()=>approve(e)]];if(e.status==='pending')list.push(['不通过',()=>decline(e)]);list.push(['复制邮箱',()=>copyEmail(e)]);
+    for(const [text,fn]of list){const b=el('button',text);b.onclick=fn;buttons.append(b)}actions.append(buttons);if(copiedFor[e.id])actions.append(el('small',copiedFor[e.id],'copied'));
+    tr.append(el('td',shortTime(e.created),'n'),el('td',e.name),el('td',e.email),el('td',platformNames[e.platform]||e.platform),el('td',e.note||'—','wl-note'),state,actions);return tr});
+  $('#waitlist-rows').replaceChildren(...rows);$('#waitlist-empty').hidden=rows.length>0;
+  if(!$('#testflight-form').contains(document.activeElement))$('#testflight-url').value=testflightURL;
+}
+async function refreshWaitlist(throwError=false){if(refreshing)return;refreshing=true;try{const data=await api('waitlist');if(activeTab!=='waitlist')return;waitlist=data.entries||[];testflightURL=data.testflightURL||'';$('#login').hidden=true;$('#app').hidden=false;renderWaitlist();const time=new Date().toLocaleTimeString('zh-CN',{hour12:false});$('#waitlist-sync').textContent='已同步 '+time+' · 每 10 秒更新';$('#global-sync').textContent='已同步 '+time}catch(e){$('#waitlist-sync').textContent='更新失败 · '+e.message;if(throwError)throw e}finally{refreshing=false;if(queuedTabRefresh){queuedTabRefresh=false;refresh()}}}
+async function waitlistCount(){try{const data=await api('waitlist');$('#tab-waitlist-count').textContent=(data.entries||[]).filter(e=>e.status==='pending').length}catch{}}
+function replaceEntry(entry){waitlist=waitlist.map(x=>x.id===entry.id?entry:x);renderWaitlist()}
+// Copy first: the browser allows the clipboard only right after the click.
+async function approve(e){if(!testflightURL){toast('先在上面填好 TestFlight 链接');$('#testflight-url').focus();return}const copied=await copyText(inviteText(e),'复制邀请');try{if(e.status!=='approved')replaceEntry(await api('waitlist-update',{id:e.id,status:'approved'}));if(copied)markCopied(e.id,'已复制')}catch(err){toast(err.message)}}
+async function decline(e){try{replaceEntry(await api('waitlist-update',{id:e.id,status:'declined'}))}catch(err){toast(err.message)}}
+async function copyEmail(e){if(await copyText(e.email,'复制邮箱'))markCopied(e.id,'已复制邮箱')}
+$('#testflight-form').onsubmit=async ev=>{ev.preventDefault();await submit(ev.currentTarget,async()=>{const url=$('#testflight-url').value.trim();try{await api('config',{testflightURL:url});testflightURL=url;toast(url?'TestFlight 链接已保存':'已清空 TestFlight 链接')}catch(err){toast(err.message)}})};
+
+// ---------- 示例数据（只在本地文件 ?demo 时用） ----------
+function demoAPI(action,body){
+  const D=window.fanwaiDemo||(window.fanwaiDemo=makeDemo());
+  switch(action){
+    case 'login':case 'logout':return {ok:true};
+    case 'feedback-list':case 'star-list':return [];
+    case 'installations':return JSON.parse(JSON.stringify(D.installations));
+    case 'budget':return {...D.budget};
+    case 'retention':return D.retention;
+    case 'waitlist':return {entries:JSON.parse(JSON.stringify(D.waitlist)),testflightURL:D.testflightURL};
+    case 'installation-update':{const p=D.installations.find(x=>x.id===body.id);Object.assign(p,body);return p}
+    case 'waitlist-update':{const e=D.waitlist.find(x=>x.id===body.id);e.status=body.status;e.decidedAt=new Date().toISOString();return {...e}}
+    case 'config':{if('testflightURL' in body)D.testflightURL=body.testflightURL;if('dailyCostCNY' in body)D.budget.dailyCostCNY=body.dailyCostCNY;if('enabled' in body)D.budget.enabled=body.enabled;return {}}
+  }
+  throw new Error('示例里没有这个操作')
+}
+function makeDemo(){
+  const day=n=>dateKey(new Date(Date.now()-n*86400000)),iso=(n,h=0)=>new Date(Date.now()-n*86400000-h*3600000).toISOString();
+  const usage=list=>Object.fromEntries(list.map(([n,lookups,cost,success,failed])=>[day(n),{lookups,calls:lookups*9,cached:lookups*2,success,failed,callErrors:failed,costCNY:cost}]));
+  const base={testing:false,review:false,disabled:false,exempt:false,searchBudgetPaused:false,inFlight:0,costCNY:0,created:iso(20)};
+  const installations=[
+    {...base,id:'FWU-BCE7A21F09D3',note:'anson 的 iPhone',kind:'attest',exempt:true,testing:true,lastUsed:iso(0,0.4),build:'0.5.68(89)',inFlight:1,usage:usage([[0,14,1.92,12,2],[1,31,3.8,29,2],[2,8,0.9,8,0]])},
+    {...base,id:'FWU-D0C3E4A5B6C7',note:'模拟器',kind:'dev',exempt:true,lastUsed:iso(0,2),build:'0.5.68(89)',usage:usage([[0,6,0.6,6,0]])},
+    {...base,id:'FWU-8E21F4C0A9B2',note:'',kind:'attest',lastUsed:iso(0,3),build:'0.5.68(89)',usage:usage([[0,3,0.31,3,0],[3,5,0.52,4,1]])},
+    {...base,id:'FWU-41AA09C7DE55',note:'小周',kind:'legacy',review:true,lastUsed:iso(1,5),build:'0.5.67(88)',usage:usage([[1,12,1.4,10,2],[4,20,2.3,18,2]])},
+    {...base,id:'FWU-2B9E61D4F0A8',note:'',kind:'attest',searchBudgetPaused:true,lastUsed:iso(0,6),build:'0.5.68(89)',usage:usage([[0,40,10,35,5]])},
+    {...base,id:'FWU-7C0F33B18E2D',note:'',kind:'legacy',disabled:true,lastUsed:iso(6),build:'0.5.66(87)',usage:usage([[6,2,0.2,1,1]])}];
+  const budget={enabled:true,dailyCostCNY:10,daySpent:13.73,dayReserved:0.02,monthSpent:61.4,inFlight:1,balanceCNY:86.4,balanceCheckedAt:iso(0,0.1),weekSpentCNY:42.7,note:'费用为估算；在途预留 1 个调用，超时及重启的不确定费用保守计入。'};
+  const cohorts=[[0,5,0,0],[1,4,0,0],[2,4,1,1],[3,6,0,0],[4,3,0,0],[6,5,3,5],[7,6,5,6],[8,2,1,1]].map(([age,installs,d1,back7])=>({day:day(age),installs,d1,back7,d7:0,age}));
+  const gone=(inst,version,days,lookups,ago,lastLookup,steps)=>({inst,version,days,lookups,first:day(ago+days-1),last:day(ago),lastLookup,steps,lastSeen:[]});
+  const retention={installs:35,active7:34,lookedUp:26,readStory:25,cameBack:9,outcomes:{story:450,cards:41,empty:32,failed:31},cohorts,churnedTotal:20,churnedEnded:{failed:2,waiting:5,none:2,story:9,cards:1,empty:1},churned:[
+    gone('a6a906fc','0.5.66',5,42,3,'failed',['查歌出错（等了不到 15 秒）','打开番外','查歌','查歌出错（等了 15–40 秒）']),
+    gone('7f3e9ed7','0.5.66',1,4,3,'failed',['去网易云听','收藏','看了更新说明','查歌','查歌出错（等了 15–40 秒）']),
+    gone('204bf7c6','0.5.66',3,3,3,'waiting',['读故事（放宽范围）','查歌','查到故事（等了 15–40 秒）','读故事','查歌']),
+    gone('0aaa4f24','0.5.66',1,2,3,'waiting',['从灵动岛打开','查歌','查到故事（等了 15–40 秒）','读故事','查歌']),
+    gone('000d3dfd','0.5.66',1,0,4,'none',['打开线索','在线索里走了 1 步','打开线索 ×2','在线索里走了 1 步','分享']),
+    gone('785b80ad','0.5.46',1,1,3,'story',['打开线索 ×2','查歌','查到故事（等了 15–40 秒）','读故事','去网易云听'])]};
+  const waitlist=[
+    {id:'WL-1',created:iso(0,2),name:'小林',email:'lin.xiao@example.com',platform:'netease',note:'平时听很多动画歌，想知道原曲出处。',status:'pending'},
+    {id:'WL-2',created:iso(0,5),name:'Momo',email:'momo@example.com',platform:'apple',note:'',status:'pending'},
+    {id:'WL-3',created:iso(1,3),name:'阿杰',email:'ajie1990@example.com',platform:'qq',note:'朋友推荐来的',status:'approved',decidedAt:iso(1,1)},
+    {id:'WL-4',created:iso(2,8),name:'周周',email:'zhou@example.com',platform:'apple',note:'iPhone 13，iOS 27 可以用吗？',status:'pending'},
+    {id:'WL-5',created:iso(3,1),name:'test',email:'asdf@example.com',platform:'other',note:'',status:'declined',decidedAt:iso(2,2)}];
+  return {installations,budget,retention,waitlist,testflightURL:'https://testflight.apple.com/join/AbCd1234'};
+}
+
+document.addEventListener('visibilitychange',()=>{if(!document.hidden&&!$('#app').hidden)refresh()});
+refresh().then(()=>{if($('#app').hidden)return;start();const tab=new URLSearchParams(location.search).get('demo');if(demo&&['installations','retention','waitlist'].includes(tab))chooseTab(tab)});
+</script>
+</body></html>

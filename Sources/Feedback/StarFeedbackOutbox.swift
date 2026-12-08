@@ -35,7 +35,7 @@ import Observation
         file = directory?.appendingPathComponent("outbox.json")
         send = sender ?? Self.transmit
         if let file, FileManager.default.fileExists(atPath: file.path) {
-            do { state = try ResultFeedbackOutbox.decoder().decode(State.self, from: Data(contentsOf: file)) }
+            do { state = try ResultFeedbackPrivacy.loadQueue(State.self, from: file) }
             catch { readable = false; storageFailed = true }
         }
         // The manual-feedback queue may not have persisted its generated ID yet.

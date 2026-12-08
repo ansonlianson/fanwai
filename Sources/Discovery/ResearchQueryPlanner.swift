@@ -27,19 +27,26 @@ enum ResearchQueryPlanner {
             return "- " + (parts.count >= 3 ? parts.prefix(3).joined(separator: " | ") : fact)
         }
         let purposes = draft.map(\.purpose.rawValue)
+        var extraContext: [String] = []
+        if let alts = topic.altTitles, !alts.isEmpty { extraContext.append("其他地区商店同编号歌名：" + alts.joined(separator: " / ")) }
+        if let alts = topic.altCreators, !alts.isEmpty { extraContext.append("其他地区商店同编号艺人：" + alts.joined(separator: " / ")) }
+        if let alts = topic.altAlbums, !alts.isEmpty { extraContext.append("其他地区商店同编号专辑：" + alts.joined(separator: " / ")) }
+        if let composers = topic.composers, !composers.isEmpty { extraContext.append("已知词曲作者：" + composers.joined(separator: "、")) }
+        if topic.isCoverOrStandard == true { extraContext.append("提示：该录音可能是翻唱、改编或经典标准曲（原唱/作曲者不同于当前演唱者）。") }
+        let extraBlock = extraContext.isEmpty ? "" : "\n" + extraContext.joined(separator: "\n")
         return """
-        当前歌曲：《\(topic.title)》，署名：\(topic.creator)，专辑：\(topic.album.isEmpty ? "未知" : topic.album)。
+        当前歌曲：《\(topic.title)》，署名：\(topic.creator)，专辑：\(topic.album.isEmpty ? "未知" : topic.album)。\(extraBlock)
         免费数据库已确认的事实：
         \(facts.isEmpty ? "（没有）" : facts.joined(separator: "\n"))
         现在的搜索词草稿（按顺序，每条有用途）：
         \(draft.enumerated().map { "\($0.offset + 1). " + $0.element.purpose.rawValue + "：" + $0.element.text }.joined(separator: "\n"))
 
         请改写草稿，让每条搜索词都能搜到最多原始资料。规则：
-        1. 用原始资料最多的语言：日本的歌和作品用日文，华语用中文，欧美用英文。商店把欧美艺人写成片假名（ハリー・ニルソン）或中文译名时，换回原名（Harry Nilsson）用英文搜；简体中文写的日本人名（米津玄师）改回日文写法（米津玄師）。
+        1. 用原始资料最多的语言：日本的歌和作品用日文（优先用上面的日本区商店同编号原名，不要把英语译名硬翻回日文），华语用中文，欧美用英文。商店把欧美艺人写成片假名（ハリー・ニルソン）或中文译名时，换回原名（Harry Nilsson）用英文搜；简体中文写的日本人名（米津玄师）改回日文写法（米津玄師）。
         2. 已知这首歌属于某部动画、电影、剧或游戏时，把作品名写进相关搜索词。
         3. story 要能搜到当事人讲这首歌创作经过的采访或解说，用资料所在的那一种语言：日本的歌用「インタビュー」「楽曲解説」「セルフライナーノーツ」「制作秘話」，欧美的歌用 interview、"story behind"、songfacts，华语歌用 采访、创作背景、幕后。一条搜索词里不要混用两种语言。
         4. 没有歌词的配乐、原声曲：搜这部作品的音乐和作曲者的采访（作品名 + 作曲者 + サウンドトラック／劇伴／soundtrack + インタビュー／interview）。
-        5. 钢琴版、管弦乐版、Live 等改编版本：搜原曲和它出自的作品，不带演奏者的名字。
+        5. 钢琴版、管弦乐版、Live、翻唱或经典标准曲：lineage 必须不带当前翻唱/演奏者名字，改搜「原曲名 + 作曲者/original song composer/原曲」找原曲与原作背景；其他条再保留当前演唱者。
         6. 不要写商店、歌词、乐谱、视频网站就能回答的词。每条不超过12个词。
         7. q 按草稿顺序一条对应一条（共\(draft.count)条，用途不变）\(storyOnly ? "" : "，可以在最后再加一条 story")。
         t、a 是这首歌和署名在原始资料里的写法（不知道就照抄输入）；w 是它所属的动画、电影、剧或游戏（专辑不算；不确定就留空）。

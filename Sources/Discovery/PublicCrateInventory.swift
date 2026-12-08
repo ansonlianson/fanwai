@@ -27,8 +27,8 @@ import Foundation
         return 3
     }
     static func known(_ work: Work, onMap: Set<WorkID>) -> Bool {
-        Work.seeds[work.id] != nil || onMap.contains(work.id)
-            || PublicIdentityAnchor.bundled.contains { $0.qid == work.knowledgeID }
+        onMap.contains(work.id) || PresetContent.enabled && (Work.seeds[work.id] != nil
+            || PublicIdentityAnchor.bundled.contains { $0.qid == work.knowledgeID })
     }
     static func directEdges(_ id: WorkID, catalog: CatalogStore) -> [RelationEdge] {
         directEdges(id, catalog: catalog,
@@ -171,29 +171,95 @@ import Foundation
         let rest = direct.filter { $0.source.title != "线索" && !isSingle(catalog.work($0.other(than: id))) }
         return (leads + rest).prefix(8).map { ($0, id) }
     }
+    /// Collapse duplicate music nodes (e.g. a song discovered once from a track and once from its
+    /// parent album under separate `lead:` IDs) to a single canonical display ID on the map.
+    static func mapMusicAlias(for id: WorkID, among ids: [WorkID], catalog: CatalogStore) -> WorkID {
+        let canonical = catalog.canonicalID(for: id)
+        let work = catalog.work(canonical)
+        let isMusicNode = { (w: Work) in w.isSong || w.isMusicWork || w.kind == "乐曲" }
+        guard isMusicNode(work), canonical.rawValue.hasPrefix("lead:") else { return canonical }
+        let key = LeadMatch.norm(SongTitlePresentation(work.title).title)
+        guard key.count >= 3 else { return canonical }
+        let credit = !work.creator.isEmpty ? work.creator : (work.discovery?.composer ?? "")
+        let matches = ids.map { catalog.canonicalID(for: $0) }.filter { otherID in
+            let other = catalog.work(otherID)
+            guard isMusicNode(other) else { return false }
+            let otherKey = LeadMatch.norm(SongTitlePresentation(other.title).title)
+            guard otherKey == key else { return false }
+            if ResearchProofRules.carriesVersionMark(work.title, unlike: other.title)
+                || ResearchProofRules.carriesVersionMark(other.title, unlike: work.title) { return false }
+            let otherCredit = !other.creator.isEmpty ? other.creator : (other.discovery?.composer ?? "")
+            if !credit.isEmpty && !otherCredit.isEmpty { return LeadMatch.sameCreator(credit, otherCredit) }
+            // If one side lacks creator text (e.g. LLM omitted artist on a music_work), match when both
+            // share the exact same cover artwork URL or both are lead: nodes with identical title.
+            if !work.art.isEmpty && work.art == other.art { return true }
+            return otherID.rawValue.hasPrefix("lead:")
+        }
+        func priority(_ candidate: WorkID) -> (Int, String) {
+            let w = catalog.work(candidate)
+            var score = 0
+            if w.catalogRecordingID != nil { score += 100 }
+            if w.knowledgeID != nil { score += 40 }
+            if !w.art.isEmpty { score += 20 }
+            if !w.creator.isEmpty { score += 10 }
+            return (score, candidate.rawValue)
+        }
+        return matches.sorted {
+            let a = priority($0), b = priority($1)
+            return a.0 == b.0 ? a.1 < b.1 : a.0 > b.0
+        }.first ?? canonical
+    }
+
     /// The 0.3 map. `graph` below is the 0.2 selection, kept with the old
     /// pipeline until that is removed.
-    static func leadGraph(root: String, expanding: [String], library: Library) -> SeedGraph {
+    /// Someone else's arrangement or cover video (a YouTube piano version) is found by chance, not by a rule,
+    /// so it stays off the map and out of the crate (0.5.50); the song's own videos stay.
+    static func shows(_ edge: RelationEdge, other: Work) -> Bool {
+        !(other.isVideo && [.adaptedFrom, .coverOf, .remixOf, .arrangedBy].contains(edge.predicate))
+    }
+    static func leadGraph(root: String, expanding: [String], library: Library, knownLeads: [Lead]? = nil) -> SeedGraph {
+        let probe = EvalPerformance.begin("Map.graphProjection")
+        defer { probe?.end() }
         var entities: [String: SeedGraph.Entity] = [:], relations: [SeedGraph.Relation] = []
         let provider: String? = nil
         var requiredPairs = Set<String>()
-        for lead in DiscoveryNavigation.leads(from: root, catalog: library.catalog, known: [:], provider: provider) {
+        for lead in knownLeads ?? DiscoveryNavigation.leads(from: root, catalog: library.catalog, known: [:], provider: provider) {
             let path = lead.path ?? []
             for (a, b) in zip(path, path.dropFirst()) { requiredPairs.insert([a, b].sorted().joined(separator: "|")) }
         }
+        // Gather all candidate node IDs first so duplicate lead: music works collapse consistently.
+        var candidateIDs: [WorkID] = []
+        var ownerEdges: [(WorkID, [RelationEdge])] = []
         for key in Set(expanding + [root]) {
             let id = library.catalog.canonicalID(for: SeedLibraryBridge.workID(key))
-            let entity = SeedLibraryBridge.entity(for: id, in: library)
-            entities[entity.id] = entity
-            let direct = directEdges(id, catalog: library.catalog)
+            candidateIDs.append(id)
+            let direct = directEdges(id, catalog: library.catalog).filter { shows($0, other: library.catalog.work($0.other(than: id))) }
             let required = direct.filter { requiredPairs.contains([$0.from.rawValue, $0.to.rawValue].sorted().joined(separator: "|")) }
             let other = direct.filter { !requiredPairs.contains([$0.from.rawValue, $0.to.rawValue].sorted().joined(separator: "|")) }
-            for edge in required + other.prefix(max(0, 8 - required.count)) {
-                let owner = id
-                let target = SeedLibraryBridge.entity(for: edge.other(than: owner), in: library)
+            let picked = Array(required + other.prefix(max(0, 8 - required.count)))
+            ownerEdges.append((id, picked))
+            for edge in picked { candidateIDs.append(library.catalog.canonicalID(for: edge.other(than: id))) }
+        }
+        let uniqueCandidates = Array(Set(candidateIDs))
+        func resolve(_ raw: WorkID) -> WorkID {
+            let c = library.catalog.canonicalID(for: raw)
+            return c == library.catalog.canonicalID(for: SeedLibraryBridge.workID(root))
+                ? c : mapMusicAlias(for: c, among: uniqueCandidates, catalog: library.catalog)
+        }
+        var seenRelations = Set<String>()
+        for (ownerRaw, picked) in ownerEdges {
+            let owner = resolve(ownerRaw)
+            let entity = SeedLibraryBridge.entity(for: owner, in: library)
+            entities[entity.id] = entity
+            for edge in picked {
+                let targetID = resolve(edge.other(than: ownerRaw))
+                guard targetID != owner else { continue }
+                let target = SeedLibraryBridge.entity(for: targetID, in: library)
                 entities[target.id] = target
+                let dedupKey = entity.id + "|" + target.id
+                guard seenRelations.insert(dedupKey).inserted else { continue }
                 relations.append(.init(from: entity.id, to: target.id,
-                    label: DiscoveryPathPresentation.directLabel(edge, from: owner, catalog: library.catalog), via: nil))
+                    label: DiscoveryPathPresentation.directLabel(edge, from: ownerRaw, catalog: library.catalog), via: nil))
             }
         }
         return SeedGraph(version: 1, root: root, entities: Array(entities.values), relations: relations)
@@ -210,7 +276,7 @@ import Foundation
             let picks: [(RelationEdge, WorkID)]
             if library.catalog.work(id).isPerson {
                 picks = creatorWorks(id, catalog: library.catalog, limit: 6, musicLimit: 2, excluding: context, onMap: onMap).map { ($0, id) }
-            } else { picks = selectedEdges(id, catalog: library.catalog) }
+            } else { picks = selectedEdges(id, catalog: library.catalog).filter { shows($0.0, other: library.catalog.work($0.0.other(than: $0.1))) } }
             for (edge, owner) in picks {
                 let target = SeedLibraryBridge.entity(for: edge.other(than: owner), in: library)
                 let source = SeedLibraryBridge.entity(for: owner, in: library)

@@ -24,7 +24,7 @@ enum FanwaiPalette {
     static let vermilion = Color(red: 0.902, green: 0.294, blue: 0.180)   // #E64B2E vinyl red dot
     static let pine = Color(red: 0.455, green: 0.855, blue: 0.635)        // #74DAA2 crisp mint on dark glass
 
-    static let supportURL = URL(string: "https://fanwai.xyz/support")!
+    static let email = "" // public source: 联系作者 opens https://fanwai.xyz/support
 }
 
 @MainActor
@@ -128,7 +128,7 @@ struct ShopCallingCard: View {
                     .shadow(color: FanwaiPalette.paperInk.opacity(0.22), radius: 6, x: 0, y: 3)
             }
 
-            Text("我是番外的作者。用得多、有额外需求，或只是想聊聊，都可以通过官网联系我。")
+            Text("我是番外的作者。用得多、有额外需求，或只是想聊聊，都可以写信给我。")
                 .font(.system(size: 14.5))
                 .foregroundStyle(FanwaiPalette.paperSubInk)
                 .lineSpacing(5)
@@ -141,13 +141,13 @@ struct ShopCallingCard: View {
                 .fill(FanwaiPalette.paperInk.opacity(0.12))
                 .frame(height: 0.75)
 
-            // Support page link printed on the calling card
+            // Bottom direct email strip — looks like authentic printed stationery (zero redundant UI pill!)
             HStack(alignment: .bottom, spacing: 10) {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("官网支持")
+                    Text("公开邮箱")
                         .font(.system(size: 10.5, weight: .medium))
                         .foregroundStyle(FanwaiPalette.paperMuted)
-                    Text("fanwai.xyz/support")
+                    Text(FanwaiPalette.email)
                         .font(.system(size: 16.5, weight: .semibold, design: .monospaced))
                         .foregroundStyle(FanwaiPalette.paperInk)
                         .textSelection(.enabled)

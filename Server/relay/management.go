@@ -129,11 +129,15 @@ func (r *Relay) management() http.Handler {
 			r.manageStars(w, q, action)
 			return
 		}
+		if action == "retention" {
+			r.manageRetention(w)
+			return
+		}
 		if action == "feedback-list" || action == "feedback-detail" || action == "feedback-update" {
 			r.manageFeedback(w, q, action)
 			return
 		}
-		if action != "list" && action != "stats" && action != "new" && action != "grant" && action != "config" && action != "installations" && action != "installation-update" && action != "budget" {
+		if action != "config" && action != "installations" && action != "installation-update" && action != "budget" && action != "waitlist" && action != "waitlist-update" {
 			fail(w, 404, "not_found", "没有这个操作")
 			return
 		}
@@ -144,11 +148,10 @@ func (r *Relay) management() http.Handler {
 			return
 		}
 		allowed := map[string]map[string]bool{
-			"list": {}, "stats": {}, "installations": {}, "budget": {},
-			"installation-update": {"id": true, "note": true, "testing": true, "review": true, "disabled": true},
-			"new":                 {"label": true, "total": true, "count": true},
-			"grant":               {"code": true, "label": true, "remaining": true, "disabled": true},
-			"config":              {"enabled": true, "dailySongs": true, "dailyCostCNY": true, "monthlyCostCNY": true, "budgetMode": true},
+			"installations": {}, "budget": {}, "waitlist": {},
+			"installation-update": {"id": true, "note": true, "testing": true, "review": true, "disabled": true, "exempt": true},
+			"waitlist-update":     {"id": true, "status": true},
+			"config":              {"enabled": true, "dailyCostCNY": true, "testflightURL": true},
 		}
 		for key := range body {
 			if !allowed[action][key] {
@@ -161,39 +164,22 @@ func (r *Relay) management() http.Handler {
 			var n float64
 			return json.Unmarshal(body[k], &n) == nil && n >= min && n <= max
 		}
-		integer := func(k string, min, max int) bool {
-			var n int
-			return json.Unmarshal(body[k], &n) == nil && n >= min && n <= max
-		}
 		invalid := false
 		switch action {
 		case "installation-update":
 			invalid = str("id") == "" || len(str("note")) > 240 || len(body) < 2
-		case "new":
-			invalid = str("label") == "" || len(str("label")) > 240 || !integer("total", 1, 100000) || !integer("count", 1, 100)
-		case "grant":
-			invalid = str("code") == "" || len(body) == 1
-			if _, ok := body["remaining"]; ok {
-				invalid = invalid || !integer("remaining", 0, 100000)
-			}
-			if _, ok := body["label"]; ok {
-				invalid = invalid || str("label") == "" || len(str("label")) > 240
-			}
+		case "waitlist-update":
+			invalid = str("id") == "" || (str("status") != "approved" && str("status") != "declined" && str("status") != "pending")
 		case "config":
-			if _, ok := body["monthlyCostCNY"]; ok {
-				invalid = invalid || !number("monthlyCostCNY", 0, 1000000)
-			}
-			if _, ok := body["budgetMode"]; ok {
-				invalid = invalid || (str("budgetMode") != "pause" && str("budgetMode") != "alert")
-			}
-			if _, ok := body["dailySongs"]; ok {
-				invalid = invalid || !integer("dailySongs", 1, 100000)
-			}
 			if _, ok := body["dailyCostCNY"]; ok {
 				invalid = invalid || !number("dailyCostCNY", 0, 100000)
 			}
+			if raw, ok := body["testflightURL"]; ok {
+				var s string
+				invalid = invalid || json.Unmarshal(raw, &s) != nil || !validTestflightURL(s)
+			}
 		}
-		for _, key := range []string{"disabled", "enabled", "testing", "review"} {
+		for _, key := range []string{"disabled", "enabled", "testing", "review", "exempt"} {
 			if raw, ok := body[key]; ok {
 				var b bool
 				if string(raw) == "null" || json.Unmarshal(raw, &b) != nil {
@@ -202,7 +188,7 @@ func (r *Relay) management() http.Handler {
 			}
 		}
 		if invalid {
-			fail(w, 400, "input", "请检查名字、数量或额度")
+			fail(w, 400, "input", "请检查输入")
 			return
 		}
 		data, _ := json.Marshal(body)
@@ -217,7 +203,7 @@ func (r *Relay) management() http.Handler {
 		// Buffer response until the changed state has been persisted.
 		reply := &managementReply{header: http.Header{}, status: 200}
 		admin.ServeHTTP(reply, q2)
-		if reply.status == 200 && (action == "new" || action == "grant" || action == "installation-update") {
+		if reply.status == 200 && action == "installation-update" {
 			err := r.save()
 			if err != nil {
 				fail(w, 503, "save", "保存尚未完成，请刷新核对后再操作")

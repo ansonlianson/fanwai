@@ -6,6 +6,7 @@ struct ResearchNativeAnswer: Codable, Sendable {
     let answer: ResearchWrittenAnswer
     let observedURLs: [String]
     let webToolCalls: Int
+    var searchTrace: SearchTrace? = nil
 }
 
 enum ResearchNativeResponse {

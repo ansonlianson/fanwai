@@ -20,6 +20,9 @@ import Foundation
         }
         // 11-20: music is 收藏 (starred), not a 稍后听 queue.
         library.saved = [SeedLibraryBridge.workID("jane"), SeedLibraryBridge.workID("olk"), .distance, .pool].map { library.catalog.canonicalID(for: $0) }
+        // 唱片墙 (0.5.53): records played before the one playing, for the shelf.
+        for id in ["actor", "summer"] { if let entity = SeedNowContent.entity(id) { _ = try? SeedLibraryBridge.install(entity, into: library) } }
+        library.extendRecent(["actor", "summer", "olk", "jane"].map { library.catalog.canonicalID(for: SeedLibraryBridge.workID($0)) } + [.distance])
         let wishes = ["film", "manga", "koe", "janemv", "devil"]
         for id in wishes { if let entity = SeedNowContent.entity(id) { try? SeedLibraryBridge.save(entity, into: library) } }
         library.later = wishes.map { library.catalog.canonicalID(for: SeedLibraryBridge.workID($0)) }

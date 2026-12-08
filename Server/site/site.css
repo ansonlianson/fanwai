@@ -23,6 +23,8 @@ body {
 a { color: var(--brass); text-underline-offset: 0.2em; text-decoration-thickness: 1px; }
 a:hover { color: var(--paper); }
 a:focus-visible, .install:focus-visible { outline: 2px solid var(--brass); outline-offset: 3px; border-radius: 4px; }
+html { scroll-behavior: smooth; }
+@media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }
 .wrap { width: min(100% - 3rem, 66rem); margin-inline: auto; }
 
 /* top bar */
@@ -64,6 +66,29 @@ h2 { margin: 0 0 1.75rem; font-size: clamp(1.5rem, 3vw, 1.875rem); line-height: 
 .prose { max-width: var(--measure); }
 .prose p { margin: 0 0 1rem; color: var(--dust); }
 .prose p:last-child { margin-bottom: 0; }
+
+/* 申请测试: the same paper-on-wood fields, brass for what is chosen */
+.apply .lede { margin: -0.75rem 0 2rem; color: var(--dust); max-width: var(--measure); }
+.apply form { display: grid; gap: 0.5rem; max-width: var(--measure); }
+.apply label, .apply legend { color: var(--paper); font-size: 0.9375rem; font-weight: 600; }
+.apply form > label:not(:first-child) { margin-top: 0.9rem; }
+.apply input:not([type="radio"]), .apply textarea { width: 100%; padding: 0.7rem 0.9rem; border: 1px solid rgba(237, 235, 227, 0.18); border-radius: 10px; background: var(--board); color: var(--paper); font: inherit; font-size: 1rem; }
+.apply textarea { resize: vertical; min-height: 5.5rem; }
+.apply input:focus-visible, .apply textarea:focus-visible { outline: 2px solid var(--brass); outline-offset: 2px; }
+.apply fieldset { border: 0; margin: 0.9rem 0 0; padding: 0; min-width: 0; }
+.apply legend { padding: 0; margin-bottom: 0.6rem; }
+.choices { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+.choices label { font-weight: 400; cursor: pointer; }
+.choices input { position: absolute; opacity: 0; width: 1px; height: 1px; }
+.choices span { display: inline-block; padding: 0.4rem 1rem; border: 1px solid rgba(237, 235, 227, 0.18); border-radius: 999px; color: var(--dust); }
+.choices input:checked + span { border-color: var(--brass); color: var(--paper); background: rgba(219, 204, 166, 0.1); }
+.choices input:focus-visible + span { outline: 2px solid var(--brass); outline-offset: 2px; }
+.apply .send { display: flex; align-items: center; gap: 1.25rem; flex-wrap: wrap; margin-top: 1.5rem; }
+.apply button.install { margin-top: 0; border: 0; font: inherit; font-weight: 600; cursor: pointer; }
+.apply button.install:disabled { opacity: 0.55; cursor: default; }
+.apply .status { margin: 0; color: var(--brass); font-size: 0.9375rem; }
+.apply .done { margin: 0; max-width: var(--measure); }
+.apply [hidden] { display: none; }
 
 /* text pages */
 .page { padding-block: clamp(2rem, 6vw, 4rem) clamp(3rem, 8vw, 6rem); max-width: 40rem; }

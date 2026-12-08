@@ -47,6 +47,7 @@ struct NowStoryView: View {
         let scope: String?
         let subject: String?
         let allowsRoot: Bool
+        let readingWork: ShareWork?
         var id: String { story.id }
     }
     @State private var reading: Reading?
@@ -85,7 +86,7 @@ struct NowStoryView: View {
                 }
                 Spacer(minLength: 0)
                 if showsMore {
-                    Button { reading = Reading(story: story, scope: scopeCaption, subject: subjectEntityID, allowsRoot: allowsRootSubject) } label: {
+                    Button { reading = Reading(story: story, scope: scopeCaption, subject: subjectEntityID, allowsRoot: allowsRootSubject, readingWork: ShareCapture.storyOwner(story, library: library)) } label: {
                         HStack(spacing: 4) { Text("读完整"); Image(systemName: "chevron.right") }
                     }.font(.system(size: 12.5, weight: .medium)).foregroundStyle(paperMode ? ArtworkPalette.paperInk : ArtworkPalette.tx)
                         .accessibilityLabel("读完整故事").accessibilityIdentifier("story-read")
@@ -101,7 +102,7 @@ struct NowStoryView: View {
         .sheet(item: $reading, onDismiss: {
             if let target = pending { pending = nil; onName(target) }
         }) { selected in
-            StoryReadingView(story: selected.story, scopeCaption: selected.scope, subjectEntityID: selected.subject, allowsRootSubject: selected.allowsRoot) { target in pending = target; reading = nil }
+            StoryReadingView(story: selected.story, scopeCaption: selected.scope, subjectEntityID: selected.subject, allowsRootSubject: selected.allowsRoot, readingWork: selected.readingWork) { target in pending = target; reading = nil }
         }
         .sheet(item: $source) { StorySourceBrowser(url: $0.url).ignoresSafeArea() }
     }
@@ -141,6 +142,7 @@ private struct StoryReadingView: View {
     var scopeCaption: String? = nil
     var subjectEntityID: String? = nil
     var allowsRootSubject = true
+    let readingWork: ShareWork?
     let onName: (StoryTextLinks.Target) -> Void
     @Environment(\.dismiss) private var dismiss
     @Environment(Library.self) private var library
@@ -173,8 +175,10 @@ private struct StoryReadingView: View {
                             Text(detail).font(.system(size: 13)).foregroundStyle(ArtworkPalette.tx2).lineLimit(2)
                         }.accessibilityIdentifier("story-full-subject")
                     }
-                    PullOutLinkedText(text: story.body, links: links, size: layout.bodySize, onName: onName, onShare: { excerpt in
-                        sharing = ShareCapture.story(story, subjectID: subjectEntityID, excerpt: excerpt, library: library)
+                    StoryQuotedBody(story: story, links: links, size: layout.bodySize, onName: onName, onShare: { excerpt in
+                        sharing = ShareCapture.story(story, readingWork: readingWork, excerpt: excerpt)
+                    }, onShareGolden: { quote in
+                        sharing = ShareCapture.golden(story, quote: quote, readingWork: readingWork)
                     })
                         .fixedSize(horizontal: false, vertical: true).accessibilityIdentifier("story-full-body")
                     Spacer(minLength: 0)
@@ -210,7 +214,7 @@ private struct StoryReadingView: View {
         }
         .preferredColorScheme(.dark)
         .presentationDetents([.large]).presentationDragIndicator(.visible)
-        .sheet(item: $sharing) { SharePreview(content: $0) }
+        .sharePreview($sharing)
         .sheet(item: $source) { StorySourceBrowser(url: $0.url).ignoresSafeArea() }
         .sheet(isPresented: $showMentions, onDismiss: {
             if let target = pendingMention { pendingMention = nil; onName(target) }

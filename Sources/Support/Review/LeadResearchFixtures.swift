@@ -44,6 +44,12 @@ import Foundation
 
     static func override(_ subject: LeadSubject) -> (report: LeadReport, state: LeadState)? {
         #if DEBUG && targetEnvironment(simulator)
+        if ProcessInfo.processInfo.arguments.contains("--ui-isolate-data"), ProcessInfo.processInfo.arguments.contains("--ui-u41-album"),
+           subject.id == "apple:song:941001" {
+            let passage = "他也承认贝斯对左手并不轻松，音粒很难对齐，换把位和手指触感都会改变音色，强弱不匀的问题反复出现。"
+            return (.init(leads: [], story: .init(text: passage, subject: "album", url: "", source: "USEN",
+                focusEntityID: "apple:album:941003"), fetchedAt: Date(), seconds: 0), .ready)
+        }
         if ProcessInfo.processInfo.arguments.contains("--ui-isolate-data"), ProcessInfo.processInfo.arguments.contains("--ui-u25-loading") { return nil }
         if ProcessInfo.processInfo.arguments.contains("--ui-isolate-data"), ProcessInfo.processInfo.arguments.contains("--ui-u21-story"),
            subject.id == "apple:song:903280858", let path = ProcessInfo.processInfo.environment["PIANWAI_U21_REPORT"],
@@ -94,6 +100,9 @@ import Foundation
     static func replay(_ subject: LeadSubject) async throws -> LeadResearchClient.Raw? {
         #if DEBUG && targetEnvironment(simulator)
         guard ProcessInfo.processInfo.arguments.contains("--ui-discovery-replay") else { return nil }
+        if ProcessInfo.processInfo.arguments.contains("--ui-personal-daily-limit") {
+            try TrialRelay.checkBudget(Data(#"{"error":{"type":"personal_daily_budget"}}"#.utf8), status: 429, url: URL(string: TrialAccess.relay))
+        }
         if ProcessInfo.processInfo.arguments.contains("--ui-e11-delayed-replay") { try await Task.sleep(for: .seconds(8)) }
         return DiscoveryReviewReplay.raw(for: subject)
         #else

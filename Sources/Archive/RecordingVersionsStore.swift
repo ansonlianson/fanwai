@@ -18,6 +18,19 @@ final class RecordingVersionsStore {
 
     func versions(for work: Work, library: Library) -> Versions {
         let work = RecordingCatalogMatch.source(work, catalog: library.catalog)
+        // Scanning every catalog work per call ran for each crate tile on every redraw and starved
+        // the main thread (0.5.45 crash 11-30 18:10). Same catalog, same answers: memoized.
+        let stamp = "\(library.catalog.revision)|\(revision)|\(library.country)"
+        if versionsStamp != stamp { versionsCache.removeAll(keepingCapacity: true); versionsStamp = stamp }
+        let memo = work.id.rawValue + "\u{1}" + work.title + "\u{1}" + work.creator
+        if let cached = versionsCache[memo] { return cached }
+        let result = computeVersions(work, library: library)
+        versionsCache[memo] = result
+        return result
+    }
+    @ObservationIgnored private var versionsCache: [String: Versions] = [:]
+    @ObservationIgnored private var versionsStamp = ""
+    private func computeVersions(_ work: Work, library: Library) -> Versions {
         let catalog = library.catalog, id = catalog.canonicalID(for: work.id)
         let edges = catalog.relations(touching: id).filter { $0.to == id && $0.predicate == .performanceOf }
         var known = Array(Set(edges.map { catalog.canonicalID(for: $0.from) }))
@@ -60,6 +73,30 @@ final class RecordingVersionsStore {
         try? library.catalog.merge(.init(works: entry.works, relations: []), persist: false)
         saved[key] = entry; revision += 1
         publishCover(work, library: library)
+    }
+
+    /// Whether the store lookup for this song has run, and what it found (0.5.45: the fallback
+    /// platform only steps forward once Apple Music has been asked and had nothing).
+    enum LookupState: Equatable { case unknown, running, found, none }
+    func lookupState(for work: Work, library: Library) -> LookupState {
+        _ = revision
+        let source = RecordingCatalogMatch.source(work, catalog: library.catalog)
+        if source.appleMusicURL != nil { return .found }
+        let versions = versions(for: source, library: library)
+        if !(versions.known + versions.candidates).isEmpty { return .found }
+        let key = key(source, country: library.country)
+        if tasks[key] != nil { return .running }
+        if saved[key] != nil { return .none }
+        return .unknown
+    }
+
+    /// A finished store lookup that found `ids` (none: Apple Music has nothing for it). `load` reaches
+    /// the same state through the network; tests use this to stand in for it.
+    func remember(_ work: Work, found ids: [WorkID], library: Library) {
+        let source = RecordingCatalogMatch.source(work, catalog: library.catalog)
+        let key = key(source, country: library.country)
+        saved[key] = Saved(key: key, ids: ids, works: ids.map { library.catalog.work($0) }, date: Date(), artistIDs: nil)
+        revision += 1
     }
 
     func load(_ work: Work, library: Library, prefetch: Bool = false, force: Bool = false) async {
@@ -147,7 +184,8 @@ final class RecordingVersionsStore {
     static func qualifiesAsRepresentative(_ candidate: Work, source: Work, sourced: Bool = false) -> Bool {
         guard source.isMusicWork, RecordingCatalogMatch.matchesCandidate(candidate, source: source) else { return false }
         let credit = source.discovery?.composer.isEmpty == false ? source.discovery!.composer : source.creator
-        if !sourced && !ScriptFold.sameCredits(candidate.creator, credit) { return false }
+        let sung = RecordingCatalogMatch.performers(source).contains { ScriptFold.sameCredits(candidate.creator, $0) }
+        if !sourced && !sung && !ScriptFold.sameCredits(candidate.creator, credit) { return false }
         let derivative = #"(?i)\blive\b|\bremix\b|\bcover\b|\bpiano\b|\bacoustic\b|\barrange(?:ment)?\b|现场|現場|ライブ|混音|翻唱|钢琴|鋼琴|ピアノ|アレンジ"#
         let candidateIsDerived = candidate.title.range(of: derivative, options: .regularExpression) != nil
         let sourceIsDerived = (source.title + " " + (source.discovery?.edition ?? "")).range(of: derivative, options: .regularExpression) != nil

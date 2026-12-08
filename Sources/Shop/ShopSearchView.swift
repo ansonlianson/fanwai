@@ -86,10 +86,10 @@ enum UnifiedSearchSection: String, CaseIterable, Identifiable {
             }
             return
         }
-        pending = Set([scope.asksMusic ? Source.music : nil, scope.asksWorks ? Source.works : nil].compactMap { $0 })
-        // The two catalogues are asked side by side; each group appears as its answer arrives.
-        if scope.asksMusic { task = Task { @MainActor in await self.music(q, library: library) } }
-        if scope.asksWorks { worksTask = Task { @MainActor in await self.works(q, library: library) } }
+        pending = [.music]
+        // 0.5.54 (anson 12-02): search focuses strictly on songs (+ pasted music links),
+        // removing slow/noisy multi-category Wikidata work queries.
+        task = Task { @MainActor in await self.music(q, library: library) }
     }
     func cancel() { task?.cancel(); worksTask?.cancel(); pending = [] }
 
@@ -102,21 +102,17 @@ enum UnifiedSearchSection: String, CaseIterable, Identifiable {
             try catalog.merge(.init(works: rows.map(\.work), relations: []))
             return rows.map { $0.work.id }
         }
-        let artistsTask = Task { @MainActor in try await catalog.search(q, country: country, kind: .musicArtist) }
-        let albumsTask = Task { @MainActor in try await catalog.search(q, country: country, kind: .album) }
-        let (songs, artists, albums) = await withTaskCancellationHandler {
-            (await songsTask.result, await artistsTask.result, await albumsTask.result)
-        } onCancel: { songsTask.cancel(); artistsTask.cancel(); albumsTask.cancel() }
-        let results: [CatalogSearchKind: Result<[WorkID], Error>] = [.song: songs, .musicArtist: artists, .album: albums]
+        let songs = await withTaskCancellationHandler {
+            await songsTask.result
+        } onCancel: { songsTask.cancel() }
         guard !Task.isCancelled, query == q, selected == platform, selected == library.playbackPlatform else { return }
-        if case .success(let ids)? = results[.song] { remote[.songs] = ids }
-        if case .success(let ids)? = results[.musicArtist] { remote[.artists] = ids }
-        if case .success(let ids)? = results[.album] { remote[.albums] = ids }
-        if case .failure(let error)? = results[.song] {
-            if selected != .apple { failed[.music] = CatalogError.message(error) }
-            else if case .failure? = results[.musicArtist] { failed[.music] = CatalogError.message(error) }
-            else { fetched.insert(.music) }
-        } else { fetched.insert(.music) }
+        switch songs {
+        case .success(let ids):
+            remote[.songs] = ids
+            fetched.insert(.music)
+        case .failure(let error):
+            failed[.music] = CatalogError.message(error)
+        }
         pending.remove(.music)
     }
     private func works(_ q: String, library: Library) async {
@@ -173,23 +169,16 @@ struct ShopSearchView: View {
         // The field stays in view above the 最近 list: with rows under it the system would
         // otherwise tuck it away until the list is pulled down.
         .searchable(text: $library.searchQuery, placement: .navigationBarDrawer(displayMode: .always),
-                    prompt: library.playbackPlatform == .apple ? "作品、创作者或 Apple Music 链接" : "歌名、作品，或粘贴\(library.playbackPlatform.title)链接")
+                    prompt: library.playbackPlatform == .apple ? "搜歌曲、歌手，或粘贴音乐链接" : "搜歌曲、歌手，或粘贴\(library.playbackPlatform.title)链接")
         .searchFocused($fieldFocused)
-        .searchScopes($scope, activation: .onTextEntry) {
-            ForEach(UnifiedSearchScope.allCases) { Text($0.title).tag($0) }
-        }
-        .onSubmit(of: .search) { model.run(library.searchQuery, scope: scope, library: library) }
-        .onChange(of: scope) { _, next in
-            var t = Transaction(); t.disablesAnimations = true
-            withTransaction(t) { model.run(library.searchQuery, scope: next, library: library) }
-        }
+        .onSubmit(of: .search) { model.run(library.searchQuery, scope: .music, library: library) }
         // Search as you type: a short pause after the last keystroke starts the lookup.
         .task(id: trimmed + ":" + library.playbackPlatform.rawValue) {
-            if trimmed.isEmpty { model.run("", scope: scope, library: library); expanded = []; return }
+            if trimmed.isEmpty { model.run("", scope: .music, library: library); expanded = []; return }
             try? await Task.sleep(for: .milliseconds(trimmed.count >= 2 || trimmed.hasPrefix("https://") ? 500 : 900))
             guard !Task.isCancelled else { return }
             expanded = []
-            model.run(library.searchQuery, scope: scope, library: library)
+            model.run(library.searchQuery, scope: .music, library: library)
         }
         .task { seedRecentOnce() }
         // A second tap on the 搜索 tab starts typing (Apple Music's behaviour).
@@ -232,7 +221,10 @@ struct ShopSearchView: View {
     private var recentIDs: [WorkID] {
         var seen = Set<WorkID>()
         return library.recent.map { library.catalog.canonicalID(for: $0) }
-            .filter { library.catalog.works[$0] != nil && seen.insert($0).inserted }
+            .filter {
+                guard let work = library.catalog.works[$0] else { return false }
+                return (work.isSong || work.isMusicWork) && seen.insert($0).inserted
+            }
     }
     private func seedRecentOnce() {
         let key = "pianwai.recent.seeded.v1"
@@ -256,25 +248,12 @@ struct ShopSearchView: View {
         if let link = model.link {
             Section { row(link) } header: { header("链接") { EmptyView() } }
         }
-        ForEach(scope.sections) { section in
-            let ids = ids(for: section)
-            if !ids.isEmpty {
-                let open = expanded.contains(section) || scope.sections.count == 1
-                Section {
-                    ForEach(open ? ids : Array(ids.prefix(3))) { row($0) }
-                } header: {
-                    header(section.title) {
-                        if ids.count > 3 && scope.sections.count > 1 {
-                            Button(open ? "收起" : "全部 \(ids.count) ›") {
-                                withAnimation(.snappy(duration: 0.3)) {
-                                    if open { expanded.remove(section) } else { expanded.insert(section) }
-                                }
-                            }
-                            .buttonStyle(.plain).font(.system(size: 14)).foregroundStyle(ShopStyle.accent)
-                            .accessibilityIdentifier("search-more-" + section.rawValue)
-                        }
-                    }
-                }
+        let songIDs = ids(for: .songs)
+        if !songIDs.isEmpty {
+            Section {
+                ForEach(songIDs) { row($0) }
+            } header: {
+                header("歌曲") { EmptyView() }
             }
         }
         statusRows
@@ -307,7 +286,7 @@ struct ShopSearchView: View {
                 if let message = model.failed[.works] { retryLine(message) }
             }
         } else if model.query == trimmed, !trimmed.isEmpty, model.link == nil,
-                  scope.sections.allSatisfy({ ids(for: $0).isEmpty }) {
+                  ids(for: .songs).isEmpty {
             ContentUnavailableView.search(text: trimmed)
                 .listRowBackground(Color.clear).listRowSeparator(.hidden)
         }
@@ -379,7 +358,7 @@ struct ShopSearchView: View {
                 }
             }
             if work.isSong {
-                Button(library.playbackPlatform.listenTitle, systemImage: "play.fill") { library.listen(work.id) }
+                Button(PlaybackPlatform.playTitle, systemImage: "play.fill") { library.listen(work.id) }
             } else if let url = work.appleMusicURL {
                 Button("在 Apple Music 打开", systemImage: "arrow.up.forward.app") { openURL(url) }
             }

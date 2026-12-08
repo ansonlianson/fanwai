@@ -25,17 +25,34 @@ struct ShareRoute: Identifiable, Equatable, Sendable {
     var title: String { works.map(\.title).joined(separator: " → ") }
 }
 
+enum StoryShareBlock: Equatable, Sendable {
+    case prose(String, quotedRanges: [NSRange] = [])
+    case quote(text: String, translation: String?, attribution: String?, isLyric: Bool)
+}
+
+struct StoryShareSelection {
+    let text: String
+    var blocks: [StoryShareBlock] = []
+}
+
 struct StoryShareSnapshot: Equatable, Sendable {
     let work: ShareWork
     let storyID: String
     let excerpt: String
     let source: Source
     let additionalSources: [Source]
+    /// When the excerpt is someone's translated words (0.5.48 golden line): the original and who said it.
+    var original: String? = nil
+    var speaker: String? = nil
+    var quoteSource: String? = nil
+    /// Structured blocks when a selection spans narrative prose, inline quotes, and/or opened original glosses.
+    var blocks: [StoryShareBlock] = []
 
     /// UIKit selection ranges index the displayed UTF-16 string, not raw Markdown.
     static func excerpt(in displayed: String, range: NSRange) -> String? {
         guard range.length > 0, let range = Range(range, in: displayed) else { return nil }
-        let text = String(displayed[range])
+        // An inline 原文 mark after a quote is an attachment character, never part of the words.
+        let text = String(displayed[range]).replacingOccurrences(of: "\u{FFFC}", with: "")
         return text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : text
     }
 }
@@ -45,6 +62,9 @@ struct RelationShareSnapshot: Equatable, Sendable {
     let extensions: [ShareRoute]
     let surroundings: [ShareWork]
     let surroundingConnections: [ShareConnection]
+    /// 0.5.51: the whole way the reader walked, when every step of it is a real edge; the pair otherwise.
+    var walked: ShareRoute? = nil
+    var path: ShareRoute { walked ?? pair }
 }
 
 enum ShareContent: Identifiable {
@@ -52,7 +72,7 @@ enum ShareContent: Identifiable {
     case relation(RelationShareSnapshot)
     var id: String {
         switch self {
-        case .story(let story): "story|" + story.storyID + "|" + story.excerpt
+        case .story(let story): "story|" + story.work.id + "|" + story.storyID + "|" + story.excerpt
         case .relation(let relation): "relation|" + relation.pair.id
         }
     }
@@ -92,17 +112,49 @@ enum ShareContent: Identifiable {
         case .book: "书籍"; case .manga: "漫画"; case .person, .group: "创作者"; case .game: "游戏"; case .video: "影像"
         }
     }
-    static func story(_ story: Story, subjectID: String?, excerpt: String, library: Library) -> ShareContent? {
-        let raw = subjectID ?? story.entityID
-        // Research's explicit focus and catalog stories already carry WorkIDs.
-        // Only unresolved authored entity keys pass through the seed bridge.
-        let id = WorkID(rawValue: raw).flatMap { key in
-            library.catalog.works[library.catalog.canonicalID(for: key)] != nil ? key : nil
-        } ?? SeedLibraryBridge.workID(raw)
-        guard !excerpt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-              let work = work(id: id, library: library) else { return nil }
-        return .story(.init(work: work, storyID: story.id, excerpt: excerpt, source: story.source,
-                            additionalSources: story.additionalSources ?? []))
+    /// The sleeve belongs to the open page. An article can discuss a different album or artist.
+    static func sleeve(for page: SeedGraph.Entity) -> ShareWork {
+        .init(id: SeedLibraryBridge.workID(page.id).rawValue, title: page.title, creator: page.subtitle,
+              kind: page.kind, kindName: kindName(page.kind), detail: "", artwork: page.artworkAsset)
+    }
+
+    static func storyOwner(_ story: Story, library: Library) -> ShareWork? {
+        let raw = story.entityID
+        // A stored WorkID can also be a seed alias (e.g. the Animenz video).
+        if let id = WorkID(rawValue: raw), library.catalog.works[library.catalog.canonicalID(for: id)] != nil {
+            return work(id: id, library: library)
+        }
+        return work(raw, library: library)
+    }
+
+    static func story(_ story: Story, readingWork: ShareWork?, excerpt: String) -> ShareContent? {
+        self.story(story, readingWork: readingWork, excerpt: StoryShareSelection(text: excerpt))
+    }
+
+    static func story(_ story: Story, readingWork: ShareWork?, excerpt: StoryShareSelection) -> ShareContent? {
+        guard let readingWork, !excerpt.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+        var snapshot = StoryShareSnapshot(work: readingWork, storyID: story.id, excerpt: excerpt.text,
+                                          source: story.source, additionalSources: story.additionalSources ?? [],
+                                          blocks: excerpt.blocks)
+        // Preserve the original-language companion for an entire translated quotation.
+        let marks = CharacterSet(charactersIn: "“”「」『』\"。，").union(.whitespacesAndNewlines)
+        let selected = excerpt.text.trimmingCharacters(in: marks)
+        if !selected.isEmpty, let quote = story.quotes?.first(where: {
+            !$0.isLyric && StoryTextPresentation.clean($0.translation).trimmingCharacters(in: marks) == selected
+        }) {
+            snapshot.original = quote.original
+            snapshot.speaker = quote.speaker
+            snapshot.quoteSource = quote.sourceTitle
+        }
+        return .story(snapshot)
+    }
+
+    /// The golden line as a card: translation large, the original under it, who said it.
+    static func golden(_ story: Story, quote: StoryQuote, readingWork: ShareWork?) -> ShareContent? {
+        guard let readingWork else { return nil }
+        let source = quote.sourceURL.map { Source(title: quote.sourceTitle ?? story.source.title, url: $0) } ?? story.source
+        return .story(.init(work: readingWork, storyID: story.id, excerpt: quote.translation, source: source,
+                            additionalSources: story.additionalSources ?? [], original: quote.original, speaker: quote.speaker, quoteSource: quote.sourceTitle))
     }
 
     /// A navigation path is only a proposal. Validate every adjacent pair against facts.
@@ -150,7 +202,8 @@ enum ShareContent: Identifiable {
         // Even when the browsing route is stale, its final real edge may still be shared.
         guard ids.count >= 2, let pair = route(ids: Array(ids.suffix(2)), library: library) else { return nil }
         var extensions: [ShareRoute] = []
-        if ids.count > 2, let full = route(ids: ids, library: library) { extensions.append(full) }
+        var walked: ShareRoute?
+        if ids.count > 2, let full = route(ids: ids, library: library) { extensions.append(full); walked = full }
         let graph = SeedNowContent.connectionGraph
         func neighbors(_ work: ShareWork) -> [WorkID] {
             let id = WorkID(rawValue: work.id)!
@@ -174,7 +227,7 @@ enum ShareContent: Identifiable {
             surroundings.append(next); edges += links
             if surroundings.count == 5 { break }
         }
-        return .relation(.init(pair: pair, extensions: extensions, surroundings: surroundings, surroundingConnections: edges))
+        return .relation(.init(pair: pair, extensions: extensions, surroundings: surroundings, surroundingConnections: edges, walked: walked))
     }
     static func canShare(path: [String], library: Library) -> Bool {
         canShare(ids: path.map(SeedLibraryBridge.workID), library: library)

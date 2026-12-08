@@ -2,6 +2,8 @@ package main
 
 import (
 	"bytes"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -13,6 +15,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 )
 
 const realKey = "sk-test-real-key-that-must-stay-on-the-server"
@@ -23,6 +26,7 @@ type fakeDeepSeek struct {
 	chat     int32
 	search   int32
 	fetch    int32
+	balance  int32
 	lastChat map[string]any
 	auth     []string
 	status   int32 // 0 = fine
@@ -56,6 +60,9 @@ func newFake() *fakeDeepSeek {
 		case "/v1/tools/fetch":
 			atomic.AddInt32(&f.fetch, 1)
 			_, _ = w.Write([]byte(`{"title":"a","content":"` + strings.Repeat("x", 200) + `"}`))
+		case "/user/balance":
+			atomic.AddInt32(&f.balance, 1)
+			_, _ = w.Write([]byte(`{"is_available":true,"balance_infos":[{"currency":"USD","total_balance":"3.00"},{"currency":"CNY","total_balance":"123.45","granted_balance":"0.00","topped_up_balance":"123.45"}]}`))
 		default:
 			w.WriteHeader(404)
 		}
@@ -102,19 +109,19 @@ func (h *harness) post(server *httptest.Server, path, token string, headers map[
 	return resp.StatusCode, out, resp.Header
 }
 
-// A code with `total` lookups, already entered on one phone.
+// An old 体验码 already entered on one phone (0.5.68 can no longer make or redeem them, but the
+// ones in state keep working until legacyOpenUntil).
 func (h *harness) pass(label string, total int) (code, token string) {
-	data, _ := json.Marshal(map[string]any{"label": label, "total": total})
-	resp, _ := http.Post(h.admin.URL+"/admin/new", "application/json", bytes.NewReader(data))
-	var made []Pass
-	_ = json.NewDecoder(resp.Body).Decode(&made)
-	resp.Body.Close()
-	code = made[0].Code
-	status, out, _ := h.post(h.api, "/v1/trial/redeem", "", nil, map[string]any{"code": strings.ToLower(strings.ReplaceAll(code, "-", " "))})
-	if status != 200 {
-		h.t.Fatalf("redeem: %d %v", status, out)
-	}
-	return code, out["token"].(string)
+	raw := make([]byte, 32)
+	_, _ = rand.Read(raw)
+	token = "fwt_" + hex.EncodeToString(raw)
+	h.relay.mu.Lock()
+	defer h.relay.mu.Unlock()
+	code = "FW-" + strings.ToUpper(hex.EncodeToString(raw[:2])) + "-" + strings.ToUpper(hex.EncodeToString(raw[2:4]))
+	h.relay.state.Passes[code] = &Pass{Code: code, Label: label, Total: total, Created: time.Now(), Source: "invite", Devices: []string{hashToken(token)}}
+	h.relay.byToken[hashToken(token)] = code
+	h.relay.dirty = true
+	return code, token
 }
 
 func song(id, run string) map[string]string {
@@ -133,26 +140,27 @@ func (h *harness) used(code string) int {
 	return h.relay.state.Passes[code].Used
 }
 
-func TestCodesAreForgivingAndGuessesAreLimited(t *testing.T) {
+func TestRedeemIsGoneAndEnteredCodesLastUntilTheCutoff(t *testing.T) {
 	h := setup(t)
 	code, token := h.pass("老王", 10)
 	if !strings.HasPrefix(token, "fwt_") || !strings.HasPrefix(code, "FW-") {
 		t.Fatalf("code %q token %q", code, token)
 	}
-	if status, out, _ := h.post(h.api, "/v1/trial/redeem", "", nil, map[string]any{"code": "FW-AAAA-AAAA"}); status != 404 || errType(out) != "code_not_found" {
-		t.Fatalf("wrong code: %d %v", status, out)
+	for _, body := range []map[string]any{{"code": code}, {"code": "FW-AAAA-AAAA"}, {}} {
+		status, out, header := h.post(h.api, "/v1/trial/redeem", "", nil, body)
+		if status != 410 || errType(out) != "update_required" || !strings.Contains(fmt.Sprint(out), "请从 TestFlight 更新番外") || header.Get("Cache-Control") != "no-store" {
+			t.Fatalf("redeem: %d %v", status, out)
+		}
 	}
-	// Three phones per code, then no more.
-	h.post(h.api, "/v1/trial/redeem", "", nil, map[string]any{"code": code})
-	h.post(h.api, "/v1/trial/redeem", "", nil, map[string]any{"code": code})
-	if status, out, _ := h.post(h.api, "/v1/trial/redeem", "", nil, map[string]any{"code": code}); status != 403 || errType(out) != "code_devices" {
-		t.Fatalf("fourth phone: %d %v", status, out)
+	if status, _, _ := h.post(h.api, "/ds/v1/tools/search", token, song("s1", "r1"), map[string]any{"query": "q"}); status != 200 {
+		t.Fatalf("an entered code stopped before the cut-off: %d", status)
 	}
-	for i := 0; i < 12; i++ {
-		h.post(h.api, "/v1/trial/redeem", "", nil, map[string]any{"code": "FW-ZZZZ-ZZZ" + fmt.Sprint(i%10)})
-	}
-	if status, out, _ := h.post(h.api, "/v1/trial/redeem", "", nil, map[string]any{"code": code}); status != 429 {
-		t.Fatalf("after many wrong guesses: %d %v", status, out)
+	_ = h.relay.cfg.update(func(c *Config) { c.LegacyOpenUntil = time.Now().Add(-time.Minute).Format(time.RFC3339) })
+	for _, path := range []string{"/ds/v1/tools/search", "/ds/chat/completions", "/v1/trial/pass", "/v1/trial/outcome"} {
+		status, out, _ := h.post(h.api, path, token, song("s2", "r1"), map[string]any{"query": "q"})
+		if status != 426 || errType(out) != "update_required" {
+			t.Fatalf("%s after the cut-off: %d %v", path, status, out)
+		}
 	}
 }
 
@@ -242,8 +250,10 @@ func TestQuotaRunsOutAndTwoSongsCannotShareTheLastOne(t *testing.T) {
 	if status != 402 || errType(out) != "trial_exhausted" {
 		t.Fatalf("after the quota: %d %v", status, out)
 	}
-	// 多给几首: the same code goes on working.
-	h.post(h.admin, "/admin/grant", "", nil, map[string]any{"code": code, "add": 5})
+	// 多给几首 (an old code can no longer be topped up from the admin; the state still can).
+	h.relay.mu.Lock()
+	h.relay.state.Passes[code].Total += 5
+	h.relay.mu.Unlock()
 	if status, _, header := h.post(h.api, "/ds/v1/tools/search", token, song("s9", "r1"), map[string]any{"query": "more"}); status != 200 || header.Get("X-Fanwai-Remaining") != "4" {
 		t.Fatalf("after a grant: %d remaining %q", status, header.Get("X-Fanwai-Remaining"))
 	}

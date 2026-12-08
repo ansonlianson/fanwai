@@ -67,12 +67,15 @@ final class CatalogStore {
     init(cacheURL: URL? = CatalogStore.defaultCacheURL, service: any CatalogFetching = ITunesCatalogService(), bundle: Bundle = .main, knowledgeService: KnowledgeGraphService = KnowledgeGraphService(), songDiscoveryService: any SongDiscoveryFetching = SongDiscoveryService()) {
         self.cacheURL = cacheURL; self.service = service; self.knowledgeService = knowledgeService
         self.songDiscoveryService = songDiscoveryService
-        works = Work.seeds; edges = Relations.seeds
-        if let url = bundle.url(forResource: "song-editorial", withExtension: "json") {
+        // 0.5.46: presets load only as simulator test fixtures (PresetContent).
+        let presets = PresetContent.enabled
+        works = presets ? Work.seeds : [:]; edges = presets ? Relations.seeds : []
+        if !presets { entryPoints = [] }
+        if presets, let url = bundle.url(forResource: "song-editorial", withExtension: "json") {
             songEditorial = try? JSONDecoder().decode(SongEditorialCatalog.self, from: Data(contentsOf: url))
         }
         // Bundled editorial metadata is authoritative over an older local cache.
-        if let url = bundle.url(forResource: "editorial-starter", withExtension: "json") {
+        if presets, let url = bundle.url(forResource: "editorial-starter", withExtension: "json") {
             do {
                 let pack = try JSONDecoder().decode(EditorialPack.self, from: Data(contentsOf: url))
                 guard pack.version == 1 else { throw CatalogError.invalidData }
@@ -85,10 +88,12 @@ final class CatalogStore {
                 entryPoints = canonicalIDs(entryPoints + pack.entryPoints)
             } catch { storageError = "部分精选内容暂时无法载入。" }
         }
-        for (id, qid) in KnowledgeAnchors.verified where works[id] != nil { works[id]?.knowledgeID = qid }
-        for anchor in PublicIdentityAnchor.bundled {
-            for id in works.keys where works[id]?.knowledgeID == anchor.qid {
-                works[id]?.bangumiID = anchor.bangumiID
+        if presets {
+            for (id, qid) in KnowledgeAnchors.verified where works[id] != nil { works[id]?.knowledgeID = qid }
+            for anchor in PublicIdentityAnchor.bundled {
+                for id in works.keys where works[id]?.knowledgeID == anchor.qid {
+                    works[id]?.bangumiID = anchor.bangumiID
+                }
             }
         }
         // Also initialize the identity index when no editorial resource is bundled.
@@ -116,7 +121,42 @@ final class CatalogStore {
             }
         }
         incrementalReady = true
+        if !presets { purgePresets(bundle: bundle) }
         BundledWelcomeCase.installMissing(in: self)
+    }
+
+    /// Older versions merged the seed demo graph, the editorial starter pack and the SPY×FAMILY
+    /// recording patch into this catalog and saved them: those works, their relations and every
+    /// catalog story (only presets ever wrote one) are removed once, and the cleaned catalog saved.
+    private func purgePresets(bundle: Bundle) {
+        let seedIDs = Set(Work.seeds.keys)
+        let isPreset: (WorkID) -> Bool = { seedIDs.contains($0) || $0.rawValue.hasPrefix("editorial:") }
+        let seedEdges = Set(Relations.seeds.map(\.id))
+        var patched = Set<String>()
+        if let url = bundle.url(forResource: "song-editorial", withExtension: "json"),
+           let patch = try? JSONDecoder().decode(SongEditorialCatalog.self, from: Data(contentsOf: url)) {
+            for entry in patch.entries {
+                for recording in entry.recordingIDs {
+                    for connection in entry.connections {
+                        patched.insert("apple:song:" + recording + "|" + connection.target.rawValue + "|" + connection.source.url)
+                    }
+                }
+            }
+        }
+        let before = (works.count, edges.count, stories.count, aliases.count)
+        works = works.filter { !isPreset($0.key) }
+        edges = edges.filter {
+            !seedEdges.contains($0.id) && !isPreset($0.from) && !isPreset($0.to)
+                && !patched.contains($0.from.rawValue + "|" + $0.to.rawValue + "|" + $0.source.url)
+        }
+        stories = []
+        aliases = aliases.filter { !isPreset($0.key) && !isPreset($0.value) }
+        entryPoints = entryPoints.filter { !isPreset($0) }
+        guard before != (works.count, edges.count, stories.count, aliases.count) else { return }
+        // Rebuild the identity index and edge set from what is left, then keep the result.
+        try? merge(CatalogSnapshot(works: [], relations: []), persist: false)
+        revision += 1
+        save()
     }
 
     static var defaultCacheURL: URL? {
@@ -540,7 +580,7 @@ final class CatalogStore {
         var nextStories: [EditorialStory] = []
         var storyIDs = Set<String>()
         for story in stories + snapshot.stories {
-            let mapped = EditorialStory(id: story.id, workID: canonical(story.workID), title: story.title, body: story.body, entityLinks: story.entityLinks.mapValues(canonical), source: story.source, additionalSources: story.additionalSources, relatedEntityIDs: story.relatedEntityIDs.compactMap { WorkID(rawValue: $0).map { canonical($0).rawValue } }, score: story.score, mentions: story.mentions)
+            let mapped = EditorialStory(id: story.id, workID: canonical(story.workID), title: story.title, body: story.body, entityLinks: story.entityLinks.mapValues(canonical), source: story.source, additionalSources: story.additionalSources, relatedEntityIDs: story.relatedEntityIDs.compactMap { WorkID(rawValue: $0).map { canonical($0).rawValue } }, score: story.score, mentions: story.mentions, quotes: story.quotes)
             guard next[mapped.workID] != nil, Self.validSource(mapped.source),
                   (mapped.additionalSources ?? []).allSatisfy(Self.validSource),
                   mapped.entityLinks.values.allSatisfy({ next[$0] != nil }) else { throw CatalogError.invalidData }
@@ -711,7 +751,7 @@ final class CatalogStore {
             let mapped=EditorialStory(id:story.id,workID:canonical(story.workID),title:story.title,body:story.body,
                 entityLinks:story.entityLinks.mapValues(canonical),source:story.source,additionalSources:story.additionalSources,
                 relatedEntityIDs:story.relatedEntityIDs.compactMap { WorkID(rawValue:$0).map { canonical($0).rawValue } },
-                score:story.score,mentions:story.mentions)
+                score:story.score,mentions:story.mentions,quotes:story.quotes)
             guard record(mapped.workID) != nil, validSource(mapped.source), (mapped.additionalSources ?? []).allSatisfy(validSource),
                   mapped.entityLinks.values.allSatisfy({ record($0) != nil }) else { return nil }
             if storyIDs.insert(mapped.id).inserted { delta.stories.append(mapped) }

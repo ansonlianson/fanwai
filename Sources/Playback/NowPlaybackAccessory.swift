@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// The native TabView owns the glass/background and safe area. This view only
+/// `ShopDock` owns the glass and the place in the bottom row. This view only
 /// renders the observed system track, never the entity currently being read.
 struct NowPlaybackAccessory: View {
     var previewEntity: SeedGraph.Entity?
@@ -23,10 +23,9 @@ struct NowPlaybackAccessory: View {
     /// from the top of the screen (ClipboardPrompt), not here.
     var domesticRecord: SeedGraph.Entity? = nil
     var onListen: () -> Void = {}
-    private var domestic: Bool { library.playbackPlatform != .apple && !library.isPlaying }
     var body: some View {
         Group {
-            if domestic { domesticBar } else { player }
+            if library.playbackPlatform != .apple { domesticBar } else { player }
         }
     }
     /// Laid out like the Apple Music mini player: record, title and artist, then the
@@ -36,11 +35,13 @@ struct NowPlaybackAccessory: View {
         HStack(spacing: 11) {
             if let record = domesticRecord {
                 HStack(spacing: 11) {
-                    PhysicalObject(entity: record, showsDisc: false, size: CGSize(width: 32, height: 32))
-                        .frame(width: 32, height: 32).clipShape(.rect(cornerRadius: 5))
+                    PhysicalObject(entity: record, showsDisc: false, size: CGSize(width: 40, height: 40))
+                        .frame(width: 40, height: 40).clipShape(.circle)
+                        .overlay(Circle().strokeBorder(Color(red: 1, green: 0.96, blue: 0.88).opacity(0.18), lineWidth: 0.8))
                     VStack(alignment: .leading, spacing: 2) {
                         Text(record.title).font(.system(size: 14, weight: .semibold)).accessibilityIdentifier("now-playback-title")
-                        Text(record.subtitle).font(.system(size: 12)).foregroundStyle(.secondary)
+                        Text(["手上这张", record.subtitle].filter { !$0.isEmpty }.joined(separator: " · "))
+                            .font(.system(size: 12)).foregroundStyle(.secondary)
                     }.lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
                 }
                 .contentShape(.rect).onTapGesture { onOpen() }
@@ -65,8 +66,9 @@ struct NowPlaybackAccessory: View {
             if let entity {
                 HStack(spacing: 11) {
                     // Apple Music's mini player uses a small square cover; match its proportion.
-                    PhysicalObject(entity: entity, showsDisc: false, size: CGSize(width: 32, height: 32))
-                        .frame(width: 32, height: 32).clipShape(.rect(cornerRadius: 5))
+                    PhysicalObject(entity: entity, showsDisc: false, size: CGSize(width: 40, height: 40))
+                        .frame(width: 40, height: 40).clipShape(.circle)
+                        .overlay(Circle().strokeBorder(Color(red: 1, green: 0.96, blue: 0.88).opacity(0.18), lineWidth: 0.8))
                     VStack(alignment: .leading, spacing: 2) {
                         Text(entity.title).font(.system(size: 14, weight: .semibold)).accessibilityIdentifier("now-playback-title")
                         Text(entity.subtitle).font(.system(size: 12)).foregroundStyle(.secondary)
@@ -78,23 +80,22 @@ struct NowPlaybackAccessory: View {
                 Text(needsConnection ? "连接 Apple Music" : library.isPlaybackUnidentified ? "Apple Music 正在播放" : "Apple Music 没在播放")
                     .font(.system(size: 14, weight: .medium)).frame(maxWidth: .infinity, alignment: .leading)
             }
-            Button {
-                if library.canControlPlayback { library.togglePlayback() }
-                else if previewEntity != nil { onPreviewToggle() }
-                else { Task { await library.connectMusic() } }
-            } label: {
-                Image(systemName: needsConnection ? "link" : playing ? "pause.fill" : "play.fill")
-                    .font(.system(size: 19)).frame(width: 40, height: 44)
-            }.buttonStyle(.plain)
-                .disabled(library.playbackBusy || (!needsConnection && entity == nil))
-                .accessibilityLabel(needsConnection ? "连接 Apple Music" : playing ? "暂停" : "播放")
-                .accessibilityIdentifier("now-playback-toggle")
-            Button { library.skip() } label: {
-                Image(systemName: "forward.fill").font(.system(size: 18)).frame(width: 40, height: 44)
-            }.buttonStyle(.plain).accessibilityLabel("下一首")
-                .disabled(!library.canControlPlayback || library.playbackBusy)
+            // Play and pause live on the record itself (此刻); the bar keeps only 下一首 (anson 12-02).
+            if needsConnection {
+                Button { Task { await library.connectMusic() } } label: {
+                    Image(systemName: "link").font(.system(size: 18)).frame(width: 40, height: 44)
+                }.buttonStyle(.plain)
+                    .disabled(library.playbackBusy)
+                    .accessibilityLabel("连接 Apple Music")
+                    .accessibilityIdentifier("now-playback-connect")
+            } else {
+                Button { library.skip() } label: {
+                    Image(systemName: "forward.fill").font(.system(size: 18)).frame(width: 40, height: 44)
+                }.buttonStyle(.plain).accessibilityLabel("下一首").accessibilityIdentifier("now-playback-next")
+                    .disabled(!library.canControlPlayback || library.playbackBusy)
+            }
         }
-        .padding(.horizontal, 12).frame(height: 52)
+        .padding(.leading, 12).padding(.trailing, 6).frame(height: 52)
         .accessibilityElement(children: .contain).accessibilityIdentifier("now-mini-player").accessibilityValue(motionReceipt)
     }
 }

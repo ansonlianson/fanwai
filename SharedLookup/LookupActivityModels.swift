@@ -8,7 +8,19 @@ struct LookupActivityAttributes: ActivityAttributes, Sendable {
         /// 0 = 找资料, 1 = 核对, 2 = 整理, 3 = 查好了
         var phase: Int
         var phaseStartedAt: Date = Date()
+        /// running · saved · paused (background time ran out; continues when 番外 is opened) · failed · stopped
         var state: String = "running"
+        // R3 (0.5.48). Optional so older payloads still decode.
+        /// The step really taken last: 「搜了 2 次」「读到第 2 页 · natalie.mu」「核对 6 个名字 · 第 4 个」.
+        var step: String? = nil
+        /// Real steps so far (searches + pages read + names checked): the record turns 45° per step.
+        var turns: Int? = nil
+        /// When the lookup began: the island's clock counts from here.
+        var startedAt: Date? = nil
+        /// The story's first sentence once saved.
+        var teaser: String? = nil
+        /// Related works found.
+        var found: Int? = nil
     }
     /// "A" = 黑胶抽屉 · 发光三阶胶囊
     /// "B" = 同心橱窗 · 右置大封面

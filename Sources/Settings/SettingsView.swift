@@ -2,136 +2,172 @@ import MusicKit
 import SwiftUI
 import UIKit
 
-/// 设置: reached from 此刻’s more menu (anson 2026-11-29). It holds what is useful now — the Apple Music
-/// connection and region, history, version, and editable story writing
-/// (2026-11-16 anson 经 Codex). Provider credentials stay separate.
+/// 设置: reached from 此刻’s more menu (anson 2026-11-29). 0.5.68 (Design/review/GitHub-20261208/claude/
+/// settings-mock.html): grouped by what each row is for — 查歌, 播放, 隐私, 关于. Only 放宽故事范围 keeps a
+/// footer; the other footers' facts live in 隐私说明 (fanwai.xyz/privacy) and the 清除浏览记录 confirmation.
 struct SettingsView: View {
+    enum Route: Hashable { case lookupService }
     var onUpdate: (() -> Void)? = nil
     var onContact: (() -> Void)? = nil
     @State private var localUtility: ShopUtilityRoute?
     @Environment(Library.self) private var library
+    @Environment(StoryModelSettings.self) private var models
     @Environment(\.dismiss) private var dismiss
+    @State private var path: [Route]
     @State private var confirmingClear = false
     @State private var cleared = false
-    @State private var writing = StoryWritingStore.runtime.load().style
-    @AppStorage(NextWorkPrefetch.paidKey) private var prefetchPaid = false
+    @State private var copiedUsageID = false
     @AppStorage(ConfiguredResearchTransport.widerStoryKey) private var widerStory = true
-    @Environment(StoryModelSettings.self) private var model
     @State private var trial = TrialAccess.shared
     @State private var starFeedback = StarFeedbackOutbox.shared
-    /// 「按现在的模型约 ¥0.03 一首。」, from the chosen model's price; any service, not only DeepSeek.
-    static func extra(_ cost: Double?, per unit: String) -> String {
-        guard let cost else { return "花费按「模型」里填的单价估算。" }
-        return String(format: "按现在的模型每%@约多花 ¥%.2f。", unit, cost)
+
+    /// `startAtService`: opened from 此刻 (「用自己的密钥」, 「去设置」) straight on 查歌服务, with 设置 under it.
+    init(startAtService: Bool = false, onUpdate: (() -> Void)? = nil, onContact: (() -> Void)? = nil) {
+        self.onUpdate = onUpdate; self.onContact = onContact
+        _path = State(initialValue: startAtService ? [.lookupService] : [])
     }
 
+    static let sourceCode = URL(string: "https://github.com/ansonlianson/fanwai")!
+    static let privacy = URL(string: "https://fanwai.xyz/privacy")!
     private var connected: Bool { library.musicConnected }
-    private static var monthStart: Date {
-        let calendar = Calendar.current
-        return calendar.date(from: calendar.dateComponents([.year, .month], from: Date())) ?? Date()
-    }
     static var version: String {
         let info = Bundle.main.infoDictionary
         let short = info?["CFBundleShortVersionString"] as? String ?? "—"
         let build = info?["CFBundleVersion"] as? String ?? "—"
         return "\(short)（\(build)）"
     }
+    /// `FWU-3B12…BCE7`: the number is copied whole; the row shows its ends.
+    static func shortUsageID(_ id: String) -> String {
+        id.count > 12 ? String(id.prefix(8)) + "…" + String(id.suffix(4)) : id
+    }
 
     var body: some View {
         @Bindable var library = library
-        NavigationStack {
+        NavigationStack(path: $path) {
             Form {
                 Section {
-                    Picker("默认播放平台", selection: $library.playbackPlatform) {
+                    NavigationLink(value: Route.lookupService) {
+                        LabeledContent("查歌服务", value: models.serviceTitle)
+                    }
+                    .accessibilityIdentifier("settings-lookup-service")
+                    Toggle("放宽故事范围", isOn: $widerStory).accessibilityIdentifier("settings-wider-story")
+                } header: { Text("查歌") } footer: {
+                    Text("这首歌查不到幕后时，改讲它所属的动画、电影、游戏或专辑。")
+                }
+                Section {
+                    Picker("首选平台", selection: $library.playbackPlatform) {
                         ForEach(PlaybackPlatform.allCases) { Text($0.title).tag($0) }
                     }
-                    .pickerStyle(.menu).labelsHidden()
+                    .pickerStyle(.navigationLink)
                     .accessibilityIdentifier("settings-playback-platform")
-                } header: { Text("默认播放平台") }
-                Section {
-                    LabeledContent("状态") {
-                        if connected { Text("已连接") }
-                        else {
+                    Picker("备用平台", selection: Binding(
+                        get: { library.fallbackPlatform },
+                        set: { library.fallbackPlatform = $0 }
+                    )) {
+                        Text("无").tag(PlaybackPlatform?.none)
+                        ForEach(PlaybackPlatform.allCases.filter { $0 != library.playbackPlatform }) { platform in
+                            Text(platform.title).tag(Optional(platform))
+                        }
+                    }
+                    .pickerStyle(.navigationLink)
+                    .accessibilityIdentifier("settings-fallback-platform")
+                    if connected {
+                        LabeledContent("Apple Music", value: "已连接，" + AccountStorefront.name(library.country))
+                            .accessibilityIdentifier("settings-apple-music")
+                    } else {
+                        LabeledContent("Apple Music") {
                             Button("连接") { Task { await library.connectMusic(); await AccountStorefront.sync(library) } }
                                 .disabled(library.playbackBusy)
                         }
-                    }
-                    if connected {
-                        LabeledContent("地区", value: AccountStorefront.name(library.country) + " · 跟随账号")
-                    } else {
+                        .accessibilityIdentifier("settings-apple-music")
+                        // Not connected: catalogue lookups use the region chosen here (connected: the account's own).
                         Picker("地区", selection: $library.country) {
                             ForEach(AccountStorefront.choices, id: \.self) { Text(AccountStorefront.name($0)).tag($0) }
                         }
+                        .pickerStyle(.navigationLink)
+                        .accessibilityIdentifier("settings-region")
                     }
-                } header: { Text("Apple Music") } footer: {
-                    Text("已连接时，搜索、版本和链接都用你账号所在的地区；没连接时才可以在这里选。")
-                }
-                Section {
-                    Button(cleared ? "已清除" : "清除浏览记录", role: .destructive) { confirmingClear = true }
-                        .disabled(cleared)
-                        .confirmationDialog("清除浏览记录？", isPresented: $confirmingClear, titleVisibility: .visible) {
-                            Button("清除", role: .destructive) {
-                                library.clearBrowsingHistory(); SearchHistory.shared.clear()
-                                library.clearRelationTrails()
-                                cleared = true
-                            }
-                        }
-                } header: { Text("记录") } footer: {
-                    Text("清除「最近搜索」「最近探索」和每首歌关系图的展开状态。收藏的歌和它们的关系图不受影响。")
-                }
-                Section {
-                    Picker("故事写法", selection: $writing) {
-                        ForEach(StoryWritingPreferences.Style.allCases) { Text($0.title).tag($0) }
-                    }
-                    .onChange(of: writing) { _, style in try? StoryWritingStore.runtime.save(.init(style: style)) }
-                    .accessibilityIdentifier("settings-story-writing")
-                    NavigationLink("模型") { StoryModelSettingsView() }
-                        .accessibilityIdentifier("settings-model")
-                    NavigationLink { UsageView() } label: {
-                        LabeledContent("用量", value: UsageLedger.shared.total(since: Self.monthStart).text)
-                    }.accessibilityIdentifier("settings-usage")
-                } footer: { Text("写法对之后新查的故事生效。用量显示的是本月。") }
-                Section {
-                    Toggle("放宽故事范围", isOn: $widerStory).accessibilityIdentifier("settings-wider-story")
-                } footer: {
-                    Text("这首歌自己查不到幕后时，改讲它所属的动画、电影、游戏或专辑的幕后，开头标「关于《…》」。故事会多一些，但讲的不一定是这首歌本身。只在没查到时多查一次，" + Self.extra(ConfiguredResearchTransport.widerStoryCost(model.price), per: "首"))
-                }
-                Section {
-                    Toggle("提前查卡片的关联", isOn: $prefetchPaid).accessibilityIdentifier("settings-prefetch")
-                } footer: {
-                    Text("卡片出来后接着查它们各自的关联，在关系图里点开就有。每首歌最多多查 3 张卡，" + Self.extra(NextWorkPrefetch.cardCost(model.price), per: "张") + "关着时只用免费数据库预查。")
-                }
+                } header: { Text("播放") }
                 Section {
                     Toggle("分享收藏案例", isOn: Binding(get: { starFeedback.sharing }, set: { starFeedback.setSharing($0) }))
                         .accessibilityIdentifier("settings-star-sharing")
-                    Link("隐私说明", destination: URL(string: "https://fanwai.xyz/privacy")!)
+                    Toggle("匿名使用统计", isOn: Binding(get: { UsageStats.shared.enabled }, set: { UsageStats.shared.enabled = $0 }))
+                        .accessibilityIdentifier("settings-usage-stats")
                     if starFeedback.storageFailed {
                         Text("收藏案例暂时没能保存").font(.footnote)
                     }
                     if starFeedback.missedCount > 0 {
                         LabeledContent("未能分享的动作", value: "\(starFeedback.missedCount) 次")
                     }
-                } header: { Text("数据与隐私") } footer: {
-                    Text("发送之后的收藏、取消动作和相关结果，用于改进番外，保留 90 天。关闭后收藏仍留在本机，未发送的案例会清除。")
-                }
-                Section("关于") {
+                    Link("隐私说明", destination: Self.privacy).accessibilityIdentifier("settings-privacy")
+                    Button(cleared ? "已清除" : "清除浏览记录", role: .destructive) { confirmingClear = true }
+                        .disabled(cleared)
+                        .accessibilityIdentifier("settings-clear-history")
+                        .confirmationDialog("清除浏览记录？", isPresented: $confirmingClear, titleVisibility: .visible) {
+                            Button("清除", role: .destructive) {
+                                library.clearBrowsingHistory(); SearchHistory.shared.clear()
+                                library.clearRelationTrails()
+                                cleared = true
+                            }
+                        } message: {
+                            Text("清除「最近搜索」「最近听过」和每首歌线索的展开状态。收藏的歌不受影响。")
+                        }
+                } header: { Text("隐私") }
+                Section {
                     Button("本次更新") { if let onUpdate { onUpdate() } else { localUtility = .update } }
                         .accessibilityIdentifier("settings-update")
                     Button("联系作者") { if let onContact { onContact() } else { localUtility = .contact } }
                         .accessibilityIdentifier("settings-contact")
+                    Link(destination: Self.sourceCode) {
+                        HStack(spacing: 8) {
+                            Text("源代码").foregroundStyle(Color.primary)
+                            Spacer(minLength: 8)
+                            Text("GitHub").foregroundStyle(Color.secondary)
+                            Image(systemName: "chevron.right")
+                                .font(.system(size: 13, weight: .semibold)).foregroundStyle(Color(uiColor: .tertiaryLabel))
+                        }
+                    }
+                    .accessibilityIdentifier("settings-source-code")
                     if let usageID = trial.publicUsageID {
-                        Button { UIPasteboard.general.string = usageID } label: {
-                            LabeledContent("使用编号", value: usageID).foregroundStyle(.primary)
-                        }.accessibilityIdentifier("settings-usage-id")
+                        Button {
+                            UIPasteboard.general.string = usageID
+                            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                            withAnimation(.snappy(duration: 0.2)) { copiedUsageID = true }
+                            Task { @MainActor in
+                                try? await Task.sleep(for: .seconds(2))
+                                withAnimation(.easeOut(duration: 0.2)) { copiedUsageID = false }
+                            }
+                        } label: {
+                            LabeledContent {
+                                HStack(spacing: 6) {
+                                    if copiedUsageID {
+                                        Image(systemName: "checkmark").font(.system(size: 12, weight: .semibold))
+                                    }
+                                    Text(copiedUsageID ? "已复制" : Self.shortUsageID(usageID))
+                                        .font(copiedUsageID ? .subheadline : .system(.subheadline, design: .monospaced))
+                                }
+                                .foregroundStyle(copiedUsageID ? AnyShapeStyle(StoryQuoteStyle.brass) : AnyShapeStyle(Color.secondary))
+                            } label: {
+                                Text("使用编号").foregroundStyle(Color.primary)
+                            }
+                        }
+                        .contextMenu {
+                            Button("复制", systemImage: "doc.on.doc") {
+                                UIPasteboard.general.string = usageID
+                                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                            }
+                        }
+                        .accessibilityIdentifier("settings-usage-id")
                     }
                     LabeledContent("版本", value: Self.version)
                         .contextMenu {
                             Button("复制", systemImage: "doc.on.doc") { UIPasteboard.general.string = "番外 " + Self.version }
                         }
                         .accessibilityIdentifier("settings-version")
-                }
+                } header: { Text("关于") }
             }
             .navigationTitle("设置").navigationBarTitleDisplayMode(.inline)
+            .navigationDestination(for: Route.self) { _ in LookupServiceView() }
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("完成", systemImage: "checkmark") { dismiss() }.accessibilityIdentifier("settings-done")
@@ -144,7 +180,7 @@ struct SettingsView: View {
         }
         .preferredColorScheme(.dark)
         .task { await AccountStorefront.sync(library) }
-        .task { if !model.hasKey { await trial.refresh() } }
+        .task { await trial.refresh() }
     }
 }
 

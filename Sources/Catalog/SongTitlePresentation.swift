@@ -5,7 +5,19 @@ struct SongTitlePresentation: Equatable {
     let title: String
     let version: String?
 
+    private final class Box { let title: String; let version: String?; init(_ t: String, _ v: String?) { title = t; version = v } }
+    /// Titles repeat across every tile and redraw; the split is pure, so it is computed once each.
+    nonisolated(unsafe) private static let cache: NSCache<NSString, Box> = { let c = NSCache<NSString, Box>(); c.countLimit = 4000; return c }()
+
     init(_ original: String, isSong: Bool = true) {
+        let key = ((isSong ? "1" : "0") + original) as NSString
+        if let hit = Self.cache.object(forKey: key) { self.init(title: hit.title, version: hit.version); return }
+        self.init(computing: original, isSong: isSong)
+        Self.cache.setObject(Box(title, version), forKey: key)
+    }
+    private init(title: String, version: String?) { self.title = title; self.version = version }
+
+    private init(computing original: String, isSong: Bool) {
         let raw = original.trimmingCharacters(in: .whitespacesAndNewlines)
         guard isSong else { title = raw; version = nil; return }
         if let split = RecordingVersion.split(raw) { title = split.title; version = split.version; return }

@@ -122,6 +122,7 @@ enum NowStoryContent {
         "editorial:story-paprika-two-voices", "editorial:story-kon-lotus-reference"
     ]
     @MainActor static func stories(for entity: SeedGraph.Entity, catalog: CatalogStore) -> [Story] {
+        guard PresetContent.enabled else { return [] }
         let id = catalog.canonicalID(for: SeedLibraryBridge.workID(entity.id))
         let presets = PresetStoryProvider().stories(for: entity.id)
         let editorial = catalog.stories.filter { catalog.canonicalID(for: $0.workID) == id }
@@ -155,7 +156,8 @@ enum NowStoryContent {
             #endif
             let mapped = Story(id: story.id, entityID: entity.id, title: "", body: body,
                 relatedEntityIDs: story.relatedEntityIDs, source: story.source, score: story.score,
-                entityLinks: links, additionalSources: story.additionalSources, mentions: mentions)
+                entityLinks: links, additionalSources: story.additionalSources, mentions: mentions,
+                quotes: StoryQuoteRules.present(story.quotes, in: body))
             return StoryValidator().validate(mapped, context: .init(entityID: entity.id, entityName: entity.title),
                                               reviewedLongForm: true).isValid ? mapped : nil
         }

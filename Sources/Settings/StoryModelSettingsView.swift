@@ -1,125 +1,231 @@
 import SwiftUI
 
-struct StoryModelSettingsView: View {
+/// 设置 › 查歌服务 (0.5.68, Design/review/GitHub-20261208/claude/settings-mock.html ②③④). One choice:
+/// 番外 (only where this build offers it), DeepSeek, OpenAI or 其他服务. A service of the reader's own
+/// becomes the one in use once its key is saved; until then the page only shows what it needs (地址,
+/// 密钥, how to get a key) and lookups keep using what was in use before. Saving a key checks it at once.
+struct LookupServiceView: View {
     @Environment(StoryModelSettings.self) private var settings
+    /// A service tapped that has no key yet.
+    @State private var pending: String?
     @State private var input = ""
-    @State private var priceIn = ""
-    @State private var priceOut = ""
+    @State private var address = ""
     @State private var editingKey = false
     @State private var showingDeepSeekGuide = false
-    private var published: ModelPrice? { ModelPrice.published(model: settings.model) }
-    private static func plain(_ value: Double) -> String { value == value.rounded() ? String(Int(value)) : String(value) }
-    private func loadPrice() {
-        priceIn = settings.enteredPrice.map { Self.plain($0.input) } ?? ""
-        priceOut = settings.enteredPrice.map { Self.plain($0.output) } ?? ""
-    }
-    private func storePrice() {
-        let entered = (Double(priceIn), Double(priceOut))
-        if entered.0 != settings.enteredPrice?.input || entered.1 != settings.enteredPrice?.output { settings.setPrice(input: entered.0, output: entered.1) }
-    }
     @FocusState private var keyFocused: Bool
+    @FocusState private var addressFocused: Bool
+    static let openAIKeys = URL(string: "https://platform.openai.com/api-keys")!
+
+    /// The row with the check mark ("" = 番外, or nothing chosen where 番外 is not offered).
+    private var chosen: String { pending ?? settings.preferences.providerID }
+    /// The reader's own service whose section is open.
+    private var shown: String? { chosen.isEmpty ? nil : chosen }
+    /// The open section belongs to the service lookups use, and it has a key.
+    private var ready: Bool { pending == nil && !settings.preferences.providerID.isEmpty && settings.hasKey }
 
     var body: some View {
         Form {
             Section {
-                Button("开通 DeepSeek") { commitKey(); keyFocused = false; showingDeepSeekGuide = true }
-                    .accessibilityIdentifier("story-model-deepseek-guide")
-                Link("DeepSeek 开放平台", destination: OnboardingDeepSeekGuide.site)
-                    .accessibilityIdentifier("story-model-deepseek-platform")
-            }
-            Section {
-                Picker("服务商", selection: Binding(get: { settings.preferences.providerID }, set: {
-                    commitKey(); settings.selectProvider($0); editingKey = false
-                })) {
-                    // Only while nothing is chosen: an empty row in the list read as broken (anson 11-18).
-                    if settings.preferences.providerID.isEmpty { Text("未选择").tag("") }
-                    ForEach(settings.presets) { Text($0.name).tag($0.id) }
-                }.accessibilityIdentifier("story-model-provider")
-                if settings.preferences.providerID == "custom" {
-                    LabeledContent("地址") {
-                        TextField("地址", text: Binding(get: { settings.preferences.customAddress }, set: settings.setAddress))
-                            .textInputAutocapitalization(.never).autocorrectionDisabled().keyboardType(.URL)
-                            .multilineTextAlignment(.trailing)
-                            .onSubmit { settings.refreshModels() }
-                    }
-                }
+                if settings.official { row("", "番外", "免费，每天有额度") }
+                row("deepseek", "DeepSeek", "自己的密钥，国内直连")
+                row("openai", "OpenAI", "自己的密钥，需要能连上 OpenAI")
+                row("custom", "其他服务", "支持 OpenAI Responses 接口的地址")
             } footer: {
-                if settings.preferences.providerID == "custom" { Text("需要支持 OpenAI Responses 接口和联网查找的服务。") }
+                if settings.official { Text("用自己的密钥不占番外的额度，费用由服务商从你的账户扣。") }
             }
-            Section {
-                if settings.hasKey && !editingKey {
-                    Button { editingKey = true; keyFocused = true } label: {
-                        HStack { Text("密钥"); Spacer(); Text(settings.maskedKey).foregroundStyle(.secondary) }
-                            .foregroundStyle(.primary)
-                    }.accessibilityIdentifier("story-model-masked-key")
-                } else {
-                    SecureField("密钥", text: $input)
-                        .textInputAutocapitalization(.never).autocorrectionDisabled().focused($keyFocused)
-                        .submitLabel(.done).onSubmit { commitKey(); keyFocused = false }
-                        .accessibilityIdentifier("story-model-key")
-                }
-            } footer: { Text("按服务商的价格从你的账户计费。") }
-            Section {
-                if !settings.hasKey {
-                    LabeledContent("模型") { Text("填好密钥后获取").foregroundStyle(.secondary) }
-                        .accessibilityIdentifier("story-model-model-waiting")
-                } else if settings.modelsLoading {
-                    LabeledContent("模型") { ProgressView() }
-                } else if settings.usesManualModel {
-                    LabeledContent("模型") {
-                        TextField("模型", text: Binding(get: { settings.model }, set: settings.selectModel))
-                            .textInputAutocapitalization(.never).autocorrectionDisabled().multilineTextAlignment(.trailing)
-                            .accessibilityIdentifier("story-model-model-input")
-                    }
-                } else {
-                    Picker("模型", selection: Binding(get: { settings.model }, set: settings.selectModel)) {
-                        ForEach(settings.availableModels, id: \.self) { Text($0).tag($0) }
-                    }.accessibilityIdentifier("story-model-model")
-                }
-            } footer: {
-                if settings.hasKey, !settings.modelsLoading, !settings.hasRemoteModelList { Text("这个服务没有给出模型列表，请填写模型名。") }
-            }
-            if settings.hasKey, !settings.model.isEmpty {
+            if let id = shown {
                 Section {
-                    LabeledContent("输入") {
-                        TextField(published.map { Self.plain($0.input) } ?? "未填", text: $priceIn)
-                            .keyboardType(.decimalPad).multilineTextAlignment(.trailing).accessibilityIdentifier("story-model-price-in")
+                    if id == "custom" { addressRow }
+                    keyRow
+                    if ready {
+                        modelRow
+                        statusRows
+                    } else if id == "deepseek" {
+                        Button("还没有密钥？按步骤开通") { keyFocused = false; showingDeepSeekGuide = true }
+                            .accessibilityIdentifier("story-model-deepseek-guide")
+                    } else if id == "openai" {
+                        Link("还没有密钥？按步骤开通", destination: Self.openAIKeys)
+                            .accessibilityIdentifier("story-model-openai-keys")
                     }
-                    LabeledContent("输出") {
-                        TextField(published.map { Self.plain($0.output) } ?? "未填", text: $priceOut)
-                            .keyboardType(.decimalPad).multilineTextAlignment(.trailing).accessibilityIdentifier("story-model-price-out")
+                } header: { Text(StoryModelSettings.serviceName(id)) }
+                if ready {
+                    Section {
+                        Button("移除密钥", role: .destructive) { remove() }.accessibilityIdentifier("story-model-remove")
                     }
-                } header: { Text("单价（元 / 百万 token）") } footer: {
-                    Text(settings.enteredPrice == nil && published != nil ? "已按官方白天价估算花费，也可以自己填。"
-                         : settings.price == nil ? "填了才能估算花费；不填只记用量。" : "用来估算花费，以服务商账单为准。")
                 }
-            }
-            Section {
-                Button("测试连接") {
-                    commitKey(); keyFocused = false
-                    Task { await settings.testConnection() }
-                }.disabled(settings.testing).accessibilityIdentifier("story-model-test")
-                if let result = settings.connectionResult { Text(result).accessibilityIdentifier("story-model-result") }
-            }
-            Section {
-                Button("移除密钥", role: .destructive) { input = ""; editingKey = false; settings.removeKey() }
-                    .disabled(!settings.hasKey).accessibilityIdentifier("story-model-remove")
             }
         }
-        .navigationTitle("模型").navigationBarTitleDisplayMode(.inline)
-        .onChange(of: keyFocused) { _, focused in if !focused { commitKey() } }
-        .onDisappear { commitKey() }
-        .task { settings.refreshModels(); loadPrice() }
-        .onChange(of: settings.preferences.providerID + "|" + settings.model) { _, _ in loadPrice() }
-        .onChange(of: priceIn) { _, _ in storePrice() }
-        .onChange(of: priceOut) { _, _ in storePrice() }
+        .navigationTitle("查歌服务").navigationBarTitleDisplayMode(.inline)
         .scrollDismissesKeyboard(.interactively)
+        .onAppear {
+            address = settings.preferences.customAddress
+            if ready { settings.refreshModels(); settings.runCheck() }
+        }
+        .onChange(of: keyFocused) { _, focused in if !focused { commitKey() } }
+        .onChange(of: addressFocused) { _, focused in if !focused { commitAddress() } }
+        // A paste arrives in one change: save and check it without waiting for 完成.
+        .onChange(of: input) { old, new in if old.isEmpty, new.count >= 16 { commitKey() } }
+        // A model picked by hand, or one the service's own list put in place of the old default.
+        .onChange(of: settings.model) { _, _ in if ready, !showingDeepSeekGuide { settings.runCheck() } }
+        .onDisappear { commitKey() }
         .fullScreenCover(isPresented: $showingDeepSeekGuide) {
-            OnboardingFlow(start: .deepseek) { _ in showingDeepSeekGuide = false }
+            OnboardingFlow(start: .deepseek) { _ in
+                showingDeepSeekGuide = false
+                if !settings.preferences.providerID.isEmpty, settings.hasKey { pending = nil; settings.runCheck() }
+            }
+            .environment(settings)
         }
     }
+
+    // MARK: Rows
+
+    private func row(_ id: String, _ title: String, _ detail: String) -> some View {
+        Button { pick(id) } label: {
+            HStack(spacing: 12) {
+                VStack(alignment: .leading, spacing: 3) {
+                    // Color.primary, not .primary: inside a Form button the hierarchical styles resolve to the tint.
+                    Text(title).foregroundStyle(Color.primary)
+                    Text(detail).font(.footnote).foregroundStyle(Color.secondary)
+                }
+                Spacer(minLength: 8)
+                if chosen == id && (!id.isEmpty || settings.official) {
+                    Image(systemName: "checkmark").font(.body.weight(.semibold)).foregroundStyle(.tint)
+                }
+            }
+            .contentShape(.rect)
+        }
+        .accessibilityIdentifier("service-" + (id.isEmpty ? "official" : id))
+        .accessibilityAddTraits(chosen == id ? .isSelected : [])
+    }
+
+    private var addressRow: some View {
+        LabeledContent("地址") {
+            TextField("粘贴地址", text: $address)
+                .textInputAutocapitalization(.never).autocorrectionDisabled().keyboardType(.URL)
+                .multilineTextAlignment(.trailing).focused($addressFocused)
+                .submitLabel(.done).onSubmit { commitAddress() }
+                .accessibilityIdentifier("story-model-address")
+        }
+    }
+
+    @ViewBuilder private var keyRow: some View {
+        if ready && !editingKey {
+            Button { editingKey = true; keyFocused = true } label: {
+                LabeledContent {
+                    Text(settings.maskedKey).font(.system(.subheadline, design: .monospaced)).foregroundStyle(Color.secondary)
+                } label: {
+                    Text("密钥").foregroundStyle(Color.primary)
+                }
+            }
+            .accessibilityIdentifier("story-model-masked-key")
+        } else {
+            LabeledContent("密钥") {
+                SecureField("粘贴密钥", text: $input)
+                    .textInputAutocapitalization(.never).autocorrectionDisabled()
+                    .multilineTextAlignment(.trailing).focused($keyFocused)
+                    .submitLabel(.done).onSubmit { commitKey() }
+                    .accessibilityIdentifier("story-model-key")
+            }
+        }
+    }
+
+    @ViewBuilder private var modelRow: some View {
+        if settings.modelsLoading {
+            LabeledContent("模型") { ProgressView() }
+        } else if settings.usesManualModel {
+            LabeledContent("模型") {
+                TextField("模型名", text: Binding(get: { settings.model }, set: settings.selectModel))
+                    .textInputAutocapitalization(.never).autocorrectionDisabled().multilineTextAlignment(.trailing)
+                    .accessibilityIdentifier("story-model-model-input")
+            }
+        } else {
+            Picker("模型", selection: Binding(get: { settings.model }, set: settings.selectModel)) {
+                ForEach(settings.availableModels, id: \.self) { Text($0).tag($0) }
+            }
+            .pickerStyle(.navigationLink)
+            .accessibilityIdentifier("story-model-model")
+        }
+    }
+
+    @ViewBuilder private var statusRows: some View {
+        switch settings.check {
+        case .idle:
+            EmptyView()
+        case .running:
+            HStack(spacing: 10) {
+                ProgressView()
+                Text("正在检查").font(.callout).foregroundStyle(.secondary)
+            }
+            .accessibilityElement(children: .combine).accessibilityIdentifier("service-status")
+        case .passed(let text):
+            status(text, symbol: "checkmark", style: AnyShapeStyle(.tint))
+        case .failed(let text):
+            status(text, symbol: "xmark", style: AnyShapeStyle(.red))
+            Button("再试一次") { settings.runCheck(force: true) }.accessibilityIdentifier("service-retry")
+        }
+    }
+    private func status(_ text: String, symbol: String, style: AnyShapeStyle) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Image(systemName: symbol).font(.callout.weight(.bold)).foregroundStyle(style)
+            Text(text).font(.callout).fixedSize(horizontal: false, vertical: true)
+        }
+        .alignmentGuide(.listRowSeparatorLeading) { _ in 0 }
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("service-status")
+    }
+
+    // MARK: Actions
+
+    private func pick(_ id: String) {
+        commitKey()
+        editingKey = false; input = ""
+        if id.isEmpty {
+            pending = nil
+            if settings.official { settings.selectProvider("") }
+            return
+        }
+        if id == "custom" { address = settings.preferences.customAddress }
+        if settings.hasSavedKey(for: id) {
+            pending = nil
+            if settings.preferences.providerID != id { settings.selectProvider(id) }
+            settings.runCheck()
+        } else {
+            // Chosen once its key is saved: lookups keep what they use until then.
+            pending = id
+        }
+    }
+
+    private func commitAddress() {
+        let value = address.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard value != settings.preferences.customAddress else { return }
+        settings.setAddress(value)
+        guard shown == "custom" else { return }
+        if settings.preferences.providerID == "custom" {
+            // The key belongs to the old address; the section asks for one again if this one has none.
+            if settings.hasKey { settings.runCheck() } else { pending = "custom"; settings.selectProvider("") }
+        } else if settings.hasSavedKey(for: "custom") {
+            pending = nil; settings.selectProvider("custom"); settings.runCheck()
+        }
+    }
+
     private func commitKey() {
-        if !input.isEmpty { settings.saveKey(input); input = "" }
-        editingKey = false
+        let value = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        input = ""; editingKey = false
+        guard !value.isEmpty, let id = shown else { return }
+        if id == "custom" { commitAddress() }
+        if settings.preferences.providerID != id { settings.selectProvider(id) }
+        settings.saveKey(value)
+        guard settings.hasKey else { return }
+        pending = nil
+        settings.runCheck()
+    }
+
+    private func remove() {
+        let id = settings.preferences.providerID
+        input = ""; editingKey = false
+        settings.removeKey()
+        // Back to 番外 (or to nothing chosen); the section stays open for a new key.
+        settings.selectProvider("")
+        pending = id
     }
 }

@@ -34,23 +34,48 @@ enum ConfiguredResearchTransport {
             return try await native(prompt, configuration: configuration, progress: progress)
         }
         // E10 material selection and literal binding are shared with all Chat adapters.
+        let totalStarted = Date()
         let effectiveAlbum = subject.album.isEmpty ? (subject.identity?.releaseTitle ?? subject.identity?.edition ?? "") : subject.album
-        let topic = ResearchTopic(id: subject.id, title: subject.title, creator: subject.creator,
+        var mutableTopic = ResearchTopic(id: subject.id, title: RecordingVersion.searchTitle(subject.title), creator: subject.creator,
             album: effectiveAlbum, layer: subject.identity?.layer.rawValue ?? "recording",
             canonicalTitle: subject.identity?.canonicalTitle, catalogue: subject.identity?.catalogue,
             movement: subject.identity?.movement)
+        // Stage 0 (free, 0-token, bounded <= 1.8s): multi-storefront identity + cover/composer anchor.
+        let stage0Started = Date()
+        let anchor = await OriginalIdentityAnchor.resolve(topic: mutableTopic, knownFacts: knownFacts)
+        let stage0Seconds = Date().timeIntervalSince(stage0Started)
+        if !anchor.nativeTitles.isEmpty { mutableTopic.altTitles = anchor.nativeTitles }
+        if !anchor.nativeCreators.isEmpty { mutableTopic.altCreators = anchor.nativeCreators }
+        if !anchor.nativeAlbums.isEmpty { mutableTopic.altAlbums = anchor.nativeAlbums }
+        if !anchor.composers.isEmpty { mutableTopic.composers = anchor.composers }
+        if anchor.isCoverOrStandard { mutableTopic.isCoverOrStandard = true }
+        let topic = mutableTopic
+
+        var mutableHints = hints
+        if mutableHints.title == nil, let nativeTitle = anchor.nativeTitles.first { mutableHints.title = nativeTitle }
+        if mutableHints.artist == nil, let nativeArtist = anchor.nativeCreators.first { mutableHints.artist = nativeArtist }
+        let enrichedHints = mutableHints
+
+        var trace = SearchTrace(subjectID: subject.id, title: subject.title, creator: subject.creator,
+            stage0NativeTitles: anchor.nativeTitles, stage0NativeCreators: anchor.nativeCreators,
+            stage0Composers: anchor.composers, stage0IsCoverOrStandard: anchor.isCoverOrStandard)
+        trace.stageTimings["stage0"] = stage0Seconds
+
         let collection: ResearchMaterialCollection
         var planUsage: StoryModelUsage? = nil
         if configuration.isDeepSeek {
             let budget = ResearchRequestBudget(limits: ["search": skipRelations ? 3 : 6, "fetch": 2, "model": 0])
             let stageStarted = Date()
             // Wikipedia (free) is read while the search words are written; the search follows them.
-            let firstWiki = Task { await WikipediaMaterials.pages(topic: topic, hints: hints) }
+            let firstWiki = Task { await WikipediaMaterials.pages(topic: topic, hints: enrichedHints) }
             let draft = ResearchMaterials.queryPlan(topic, storyOnly: skipRelations)
             let plan = await ResearchQueryPlanner.plan(topic: topic, knownFacts: knownFacts, draft: draft, storyOnly: skipRelations,
                                                        client: configuration.client(), configuration: configuration)
             let plannedAt = Date()
             planUsage = plan.usage
+            trace.plannerUsed = plan.planned
+            trace.queries = plan.queries.map(\.text)
+            trace.stageTimings["plan"] = plannedAt.timeIntervalSince(stageStarted)
             async let searched = ResearchMaterialCollector(http: .init(budget: budget, reservation: {
                 try await ModelRequestLedger.shared.reserve(configuration, kind: "material")
             })).collect(topic, credential: configuration.credential.value, queries: plan.queries, storyOnly: skipRelations)
@@ -60,10 +85,11 @@ enum ConfiguredResearchTransport {
                 var wiki = await firstWiki.value
                 let needSong = !wiki.contains { $0.purposes.contains(.story) }, needWork = !wiki.contains { !$0.purposes.contains(.story) }
                 if plan.planned, needSong && (plan.hints.title != nil || plan.hints.artist != nil) || needWork && !plan.hints.works.isEmpty {
-                    var named = hints
+                    var named = enrichedHints
                     let own = LeadMatch.norm(topic.title + " " + topic.album)
-                    named.title = plan.hints.title; named.artist = plan.hints.artist
-                    named.works = hints.works + plan.hints.works.map { work in
+                    named.title = plan.hints.title ?? enrichedHints.title
+                    named.artist = plan.hints.artist ?? enrichedHints.artist
+                    named.works = enrichedHints.works + plan.hints.works.map { work in
                         var work = work; let key = LeadMatch.norm(WikipediaMaterials.bracketed(work.name) ?? work.name)
                         work.known = key.count >= 2 && own.contains(key) ? true : nil; return work
                     }
@@ -71,28 +97,38 @@ enum ConfiguredResearchTransport {
                 }
                 return wiki
             }
+            defer { allWiki.cancel(); firstWiki.cancel() }
             let found = try await searched
             let searchedAt = Date()
             // Wikipedia never holds the lookup up (unreachable without a VPN in mainland China, or
             // throttled): once the search has answered, it gets one and a half seconds more.
             let wiki = await MetadataDeadline.value(seconds: 1.5) { await allWiki.value } ?? []
-            allWiki.cancel(); firstWiki.cancel()
+            let wikiWait = Date().timeIntervalSince(searchedAt)
+            trace.stageTimings["search"] = found.packet.searchSeconds
+            trace.stageTimings["fetch"] = found.packet.fetchSeconds
+            trace.stageTimings["wikiWait"] = wikiWait
+            trace.wikiPageCount = wiki.count
+            trace.discoveredPageCount = found.discoveredPages.count + wiki.count
             EvalResearchCapture.value(wiki.map { ["url": $0.url, "characters": String($0.text.count)] }, name: "wikipedia.json")
-            EvalResearchCapture.value(["plan": plannedAt.timeIntervalSince(stageStarted), "search": searchedAt.timeIntervalSince(plannedAt),
-                                       "wikipediaWait": Date().timeIntervalSince(searchedAt)], name: "timing.json")
+            EvalResearchCapture.value(["stage0": stage0Seconds, "plan": plannedAt.timeIntervalSince(stageStarted),
+                                       "search": searchedAt.timeIntervalSince(plannedAt), "wikipediaWait": wikiWait], name: "timing.json")
             collection = found.adding(wiki)
         } else {
             collection = .init(packet: .init(topic: topic, queries: [], sources: [], fetchedAt: Date(),
                 searchSeconds: 0, fetchSeconds: 0, searches: 0, fetches: 0), discoveredPages: [])
         }
+        trace.selectedSourceURLs = collection.packet.sources.map(\.url)
         EvalResearchCapture.value(collection, name: "collection.json")
         if RecordingVersion.isFirstTake(subject.title) {
             ResearchMaterialStore(directory: PianwaiRuntime.cacheDirectory("FirstTakeMaterials-v1")).write(.init(packet: collection.packet, discoveredPages: []))
         }
         if collection.packet.sources.isEmpty {
+            trace.storyOutcome = "noSources"
+            trace.stageTimings["total"] = Date().timeIntervalSince(totalStarted)
+            SearchTraceStore.shared.record(trace)
             return .init(answer: .init(text: #"{"leads":[],"relations":[],"story":null}"#, completed: true,
                 usage: .init(model: configuration.endpoint.model, inputTokens: 0, cachedInputTokens: 0, outputTokens: 0, reasoningTokens: 0),
-                seconds: 0), observedURLs: [], webToolCalls: collection.packet.searches)
+                seconds: 0), observedURLs: [], webToolCalls: collection.packet.searches, searchTrace: trace)
         }
         let started = Date()
         let client = configuration.client()
@@ -102,14 +138,29 @@ enum ConfiguredResearchTransport {
             let storyReply = try await client.complete(system: ResearchWriter.storySystemRules,
                 user: ResearchWriter.storyPrompt(writing: writing, packet: ResearchWriter.storyMaterials(collection.packet)), maxTokens: 3000)
             EvalResearchCapture.data(Data(storyReply.text.utf8), name: "story-raw.txt", secret: configuration.credential.value)
-            let storyObj = ResearchWriter.groundStory(storyReply.text, packet: collection.packet)
+            let storyReport = ResearchWriter.groundStoryDetailed(storyReply.text, packet: collection.packet)
+            // 0.5.49: quoted words a reader cannot read are translated (one short call, only when present).
+            let guarded = await StoryTranslationGuard.apply(storyReport.story, packet: collection.packet, client: client)
+            let storyObj = guarded.story
             let combined = try ResearchWriter.combineNarrow(leads: [], relations: [], story: storyObj)
-            let parts = [planUsage, storyReply.usage].compactMap { $0 }
+            let parts = [planUsage, storyReply.usage, guarded.usage].compactMap { $0 }
+            let totalIn = parts.reduce(0) { $0 + $1.inputTokens }
+            let totalCached = parts.reduce(0) { $0 + $1.cachedInputTokens }
+            let totalOut = parts.reduce(0) { $0 + $1.outputTokens }
+            trace.storyOutcome = storyObj != nil ? "stage1" : "none"
+            trace.storyRejection = storyReport.rejection
+            trace.inputTokens = totalIn; trace.cachedInputTokens = totalCached; trace.outputTokens = totalOut
+            trace.searches = collection.packet.searches; trace.fetches = collection.packet.fetches
+            trace.estimatedCostCNY = Self.estimateCostCNY(input: totalIn, cached: totalCached, output: totalOut,
+                                                          searches: trace.searches, fetches: trace.fetches)
+            trace.stageTimings["stage1Model"] = Date().timeIntervalSince(started)
+            trace.stageTimings["total"] = Date().timeIntervalSince(totalStarted)
+            SearchTraceStore.shared.record(trace)
             return .init(answer: .init(text: combined, completed: !storyReply.text.isEmpty,
-                usage: .init(model: storyReply.model, inputTokens: parts.reduce(0) { $0 + $1.inputTokens },
-                    cachedInputTokens: parts.reduce(0) { $0 + $1.cachedInputTokens }, outputTokens: parts.reduce(0) { $0 + $1.outputTokens },
+                usage: .init(model: storyReply.model, inputTokens: totalIn,
+                    cachedInputTokens: totalCached, outputTokens: totalOut,
                     reasoningTokens: parts.reduce(0) { $0 + $1.reasoningTokens }), seconds: Date().timeIntervalSince(started)),
-                observedURLs: collection.packet.sources.map(\.url), webToolCalls: collection.packet.searches)
+                observedURLs: collection.packet.sources.map(\.url), webToolCalls: collection.packet.searches, searchTrace: trace)
         } else {
             // 铁律三：搜写拆为两个并行极简窄合同（Call A 仅补缺口卡片，Call B 仅写独立故事）。
             // Each call fails on its own: a transport failure is retried once, and a
@@ -129,33 +180,87 @@ enum ConfiguredResearchTransport {
             async let storyTask: Result<StoryModelReply, Error>? = skipStory ? nil
                 : Self.attempt { try await client.complete(system: ResearchWriter.storySystemRules, user: storyUser, maxTokens: 3000) }
             let (relation, storyResult) = await (relationPart, storyTask)
+            let stage1ModelEnd = Date()
+            trace.stageTimings["stage1Model"] = stage1ModelEnd.timeIntervalSince(started)
             let relResult = relation.reply
             let relReply = try? relResult.get(), storyReply = try? storyResult?.get()
             if relReply == nil, storyReply == nil { _ = try relResult.get() }
             if let relReply { EvalResearchCapture.data(Data(relReply.text.utf8), name: "relations-raw.txt", secret: secret) }
             let relGrounded = (leads: relation.leads, relations: relation.relations)
-            var storyObj = storyReply.flatMap { reply -> [String: Any]? in
+            trace.rawRelationsCount = relation.rawCount
+            trace.acceptedRelationsCount = relation.relations.count
+            trace.relationRejections = relation.rejections
+            var storyObj: [String: Any]? = nil
+            if let reply = storyReply {
                 EvalResearchCapture.data(Data(reply.text.utf8), name: "story-raw.txt", secret: configuration.credential.value)
-                return ResearchWriter.groundStory(reply.text, packet: collection.packet)
+                let report = ResearchWriter.groundStoryDetailed(reply.text, packet: collection.packet)
+                storyObj = report.story
+                trace.storyRejection = report.rejection
+                if storyObj != nil { trace.storyOutcome = "stage1" }
+            }
+            // Stage 2 (conditional 1-hop follow-up, 0 cost when Stage 1 already succeeded):
+            // Chase ONE concrete anchor discovered in Round 1 / Stage 0 (original composition, composer,
+            // tie-in work, or native-script title) before falling back to generic widerStory.
+            var stage2 = FocusedFollowUp()
+            if storyObj == nil, storyReply != nil, !skipStory, configuration.isDeepSeek {
+                let stage2Start = Date()
+                stage2 = await Self.focusedFollowUpStory(client: client, configuration: configuration, packet: packet,
+                                                         leads: relGrounded.leads, relations: relGrounded.relations,
+                                                         existingQueries: trace.queries, writing: writing)
+                if stage2.triggered {
+                    trace.stage2Triggered = true
+                    trace.stage2Anchor = stage2.anchor
+                    trace.stageTimings["stage2"] = Date().timeIntervalSince(stage2Start)
+                    if let s = stage2.story {
+                        storyObj = s
+                        trace.storyOutcome = "stage2"
+                        trace.storyRejection = nil
+                    } else if let r = stage2.rejection {
+                        trace.storyRejection = "stage2:" + r
+                    }
+                }
             }
             // The song has no story of its own: one level out, once (设置 › 放宽故事范围).
             var wider = WiderStory()
             if storyObj == nil, storyReply != nil, !skipStory, Self.widerStoryEnabled {
+                let widerStart = Date()
                 wider = await Self.widerStory(client: client, configuration: configuration, packet: packet,
                                               leads: relGrounded.leads, relations: relGrounded.relations, writing: writing)
-                storyObj = wider.story
+                trace.widerStoryTriggered = true
+                trace.stageTimings["wider"] = Date().timeIntervalSince(widerStart)
+                if let s = wider.story {
+                    storyObj = s
+                    trace.storyOutcome = "wider"
+                    trace.storyRejection = nil
+                }
             }
+            // 0.5.49: quoted words a reader cannot read are translated (one short call, only when present).
+            let guarded = await StoryTranslationGuard.apply(storyObj, packet: packet, client: client)
+            storyObj = guarded.story
             let combined = try ResearchWriter.combineNarrow(leads: relGrounded.leads, relations: relGrounded.relations, story: storyObj)
-            let usages = [planUsage, relReply?.usage, storyReply?.usage, relation.siblingUsage, wider.usage].compactMap { $0 }
+            let usages = [planUsage, relReply?.usage, storyReply?.usage, relation.siblingUsage, stage2.usage, wider.usage, guarded.usage].compactMap { $0 }
+            let totalIn = usages.reduce(0) { $0 + $1.inputTokens }
+            let totalCached = usages.reduce(0) { $0 + $1.cachedInputTokens }
+            let totalOut = usages.reduce(0) { $0 + $1.outputTokens }
+            let totalSearches = packet.searches + relation.siblingSearches + stage2.searches + wider.searches
+            let totalFetches = packet.fetches + stage2.fetches + wider.fetches
+            trace.inputTokens = totalIn; trace.cachedInputTokens = totalCached; trace.outputTokens = totalOut
+            trace.searches = totalSearches; trace.fetches = totalFetches
+            trace.estimatedCostCNY = Self.estimateCostCNY(input: totalIn, cached: totalCached, output: totalOut,
+                                                          searches: totalSearches, fetches: totalFetches)
+            trace.stageTimings["total"] = Date().timeIntervalSince(totalStarted)
+            SearchTraceStore.shared.record(trace)
             // A half answer is shown but not marked complete.
             return .init(answer: .init(text: combined, completed: relReply != nil && (storyReply != nil || skipStory),
                 usage: .init(model: relReply?.model ?? storyReply?.model ?? configuration.endpoint.model,
-                    inputTokens: usages.reduce(0) { $0 + $1.inputTokens },
-                    cachedInputTokens: usages.reduce(0) { $0 + $1.cachedInputTokens },
-                    outputTokens: usages.reduce(0) { $0 + $1.outputTokens },
+                    inputTokens: totalIn,
+                    cachedInputTokens: totalCached,
+                    outputTokens: totalOut,
                     reasoningTokens: usages.reduce(0) { $0 + $1.reasoningTokens }),
                 seconds: Date().timeIntervalSince(started)),
-                observedURLs: (packet.sources.map(\.url) + relation.siblingURLs + wider.urls), webToolCalls: packet.searches + relation.siblingSearches + wider.searches)
+                observedURLs: (packet.sources.map(\.url) + relation.siblingURLs + stage2.urls + wider.urls),
+                webToolCalls: totalSearches,
+                searchTrace: trace)
         }
     }
 
@@ -163,7 +268,113 @@ enum ConfiguredResearchTransport {
         var story: [String: Any]? = nil
         var usage: StoryModelUsage? = nil
         var searches = 0
+        var fetches = 0
         var urls: [String] = []
+    }
+
+    struct FocusedFollowUp: @unchecked Sendable {
+        var triggered = false
+        var anchor: String? = nil
+        var story: [String: Any]? = nil
+        var rejection: String? = nil
+        var usage: StoryModelUsage? = nil
+        var searches = 0
+        var fetches = 0
+        var urls: [String] = []
+    }
+
+    /// DeepSeek Flash daytime reference cost (RMB): cache hit ¥0.04/M, cache miss ¥2.0/M,
+    /// output ¥8.0/M, web search / fetch ¥0.005/call (matches Server/relay/main.go).
+    static func estimateCostCNY(input: Int, cached: Int, output: Int, searches: Int, fetches: Int) -> Double {
+        let miss = max(0, input - cached)
+        let tokenCost = (Double(cached) * 0.04 + Double(miss) * 2.0 + Double(output) * 8.0) / 1_000_000.0
+        let toolCost = Double(searches + fetches) * 0.005
+        return tokenCost + toolCost
+    }
+
+    /// Deterministic 0-token anchor selector for Stage 2 conditional 1-hop follow-up.
+    /// Picks one concrete lead discovered in Round 1 or Stage 0 (lineage target, tie-in work,
+    /// distinct composer, or native-script title) that was not yet chased for a story interview.
+    static func focusedFollowUpAnchor(topic: ResearchTopic, leads: [[String: Any]], relations: [[String: Any]],
+                                      existingQueries: [String]) -> (label: String, queries: [ResearchQuery])? {
+        let searchedJoined = existingQueries.map(ResearchMaterials.normalized).joined(separator: " ")
+        let primaryTitle = (topic.altTitles?.first { ResearchMaterials.hasKana($0) } ?? topic.title)
+        let primaryCreator = (topic.altCreators?.first { ResearchMaterials.hasKana($0) } ?? topic.creator)
+            .components(separatedBy: CharacterSet(charactersIn: ",、&＆")).first ?? topic.creator
+
+        func makeQueries(subject: String, extra: String) -> [ResearchQuery] {
+            let text = subject + " " + extra
+            let kana = ResearchMaterials.hasKana(text)
+            let han = text.range(of: #"\p{Han}"#, options: .regularExpression) != nil
+            let q1 = String((subject + " " + extra + (kana ? " インタビュー 制作秘話 楽曲解説" : han ? " 创作背景 采访 幕后" : " song story behind interview")).prefix(128))
+            let q2 = String((subject + " " + extra + (kana ? " ライナーノーツ 誕生 作曲" : han ? " 制作 作曲 故事" : " songwriter composer making of")).prefix(128))
+            return [.init(purpose: .story, text: q1), .init(purpose: .context, text: q2)]
+        }
+
+        // Priority 1: Lineage target (original recording, sampled work, inspiration source).
+        let lineageRels: Set<String> = ["original_recording_of", "cover_of", "arrangement_of", "samples", "inspired_by"]
+        if let edge = relations.first(where: { $0["from"] as? String == "current" && lineageRels.contains($0["relation"] as? String ?? "") }),
+           let target = leads.first(where: { $0["ref"] as? String == edge["to"] as? String }),
+           let name = target["name"] as? String, name.count >= 2 {
+            let creator = target["creator"] as? String ?? ""
+            return ("lineage:" + name, makeQueries(subject: name, extra: creator.isEmpty ? primaryTitle : creator))
+        }
+        // Priority 2: Concrete tie-in work (tv / film / game / book) discovered in Round 1.
+        let tieInTypes: Set<String> = ["tv", "film", "game", "book", "manga"]
+        if let edge = relations.first(where: { ["created_for", "used_in"].contains($0["relation"] as? String ?? "") }),
+           let target = leads.first(where: { $0["ref"] as? String == edge["to"] as? String && tieInTypes.contains($0["target_type"] as? String ?? "") }),
+           let name = target["name"] as? String, name.count >= 2 {
+            return ("tieIn:" + name, makeQueries(subject: primaryTitle, extra: name))
+        }
+        // Priority 3: Distinct composer from Stage 0 (e.g., jazz/pop standard composer).
+        if let composer = topic.composers?.first(where: {
+            let k = ResearchMaterials.normalized($0)
+            return k.count >= 2 && !ResearchMaterials.normalized(topic.creator).contains(k)
+        }) {
+            return ("composer:" + composer, makeQueries(subject: primaryTitle, extra: composer))
+        }
+        // Priority 4: Native-script title not yet deeply queried for interviews/liner notes.
+        if let nativeTitle = topic.altTitles?.first(where: { !searchedJoined.contains(ResearchMaterials.normalized($0)) }) {
+            return ("nativeTitle:" + nativeTitle, makeQueries(subject: nativeTitle, extra: primaryCreator))
+        }
+        return nil
+    }
+
+    static func focusedFollowUpStory(client: any StoryModelClient, configuration: ResearchModelConfiguration,
+                                     packet: ResearchMaterialPacket, leads: [[String: Any]], relations: [[String: Any]],
+                                     existingQueries: [String], writing: StoryWritingPreferences) async -> FocusedFollowUp {
+        var result = FocusedFollowUp()
+        guard let anchor = focusedFollowUpAnchor(topic: packet.topic, leads: leads, relations: relations, existingQueries: existingQueries) else {
+            return result
+        }
+        result.triggered = true
+        result.anchor = anchor.label
+        let anchorName = anchor.label.split(separator: ":", maxSplits: 1).last.map(String.init) ?? ""
+        var searchTopic = packet.topic
+        if !anchorName.isEmpty {
+            searchTopic.altTitles = (searchTopic.altTitles ?? []) + [anchorName]
+        }
+        let budget = ResearchRequestBudget(limits: ["search": anchor.queries.count, "fetch": 1, "model": 0])
+        guard let materials = try? await ResearchMaterialCollector(http: .init(budget: budget, reservation: {
+            try await ModelRequestLedger.shared.reserve(configuration, kind: "stage2-material")
+        })).collect(searchTopic, credential: configuration.credential.value, queries: anchor.queries),
+              !materials.packet.sources.isEmpty else { return result }
+        result.searches = materials.packet.searches
+        result.fetches = materials.packet.fetches
+        EvalResearchCapture.value(materials, name: "stage2-collection.json")
+        let reply = await attempt {
+            try await client.complete(system: ResearchWriter.storySystemRules,
+                                      user: ResearchWriter.storyPrompt(writing: writing, packet: ResearchWriter.storyMaterials(materials.packet)),
+                                      maxTokens: 3000)
+        }
+        guard let replyText = try? reply.get() else { return result }
+        EvalResearchCapture.data(Data(replyText.text.utf8), name: "stage2-story-raw.txt", secret: configuration.credential.value)
+        result.usage = replyText.usage
+        let report = ResearchWriter.groundStoryDetailed(replyText.text, packet: materials.packet, wider: false)
+        result.story = report.story
+        result.rejection = report.rejection
+        if report.story != nil { result.urls = materials.packet.sources.map(\.url) }
+        return result
     }
     /// 设置 › 放宽故事范围 (anson 2026-11-18 13:00: on, as a switch the reader can turn off).
     static let widerStoryKey = "research.widerStory"
@@ -199,12 +410,15 @@ enum ConfiguredResearchTransport {
             : place.kind == "artist" ? (kana ? " インタビュー" : han ? " 采访" : " interview")
             : (kana ? " 音楽 インタビュー 制作" : han ? " 配乐 音乐 采访 幕后" : " soundtrack music interview composer")
         let query = String((place.name + (place.kind == "artist" ? "" : " " + credit) + words).prefix(128))
+        var widerTopic = topic
+        widerTopic.altTitles = (widerTopic.altTitles ?? []) + [place.name]
         let budget = ResearchRequestBudget(limits: ["search": 1, "fetch": 1, "model": 0])
         guard let materials = try? await ResearchMaterialCollector(http: .init(budget: budget, reservation: {
                   try await ModelRequestLedger.shared.reserve(configuration, kind: "wider-material")
-              })).collect(topic, credential: configuration.credential.value, queries: [.init(purpose: .story, text: query)]),
+              })).collect(widerTopic, credential: configuration.credential.value, queries: [.init(purpose: .story, text: query)]),
               !materials.packet.sources.isEmpty else { return result }
-        result.searches = 1
+        result.searches = materials.packet.searches
+        result.fetches = materials.packet.fetches
         EvalResearchCapture.value(materials, name: "wider-collection.json")
         let reply = await attempt { try await client.complete(system: ResearchWriter.storySystemRules,
             user: ResearchWriter.widerStoryPrompt(writing: writing, packet: ResearchWriter.storyMaterials(materials.packet), home: place.name, kind: place.kind), maxTokens: 3000) }
@@ -235,7 +449,7 @@ enum ConfiguredResearchTransport {
                                         hasStory: hasStory, hints: hints, writing: writing, progress: progress)
         }
         let effectiveAlbum = subject.album.isEmpty ? (subject.identity?.releaseTitle ?? subject.identity?.edition ?? "") : subject.album
-        let topic = ResearchTopic(id: subject.id, title: subject.title, creator: subject.creator,
+        let topic = ResearchTopic(id: subject.id, title: RecordingVersion.searchTitle(subject.title), creator: subject.creator,
             album: effectiveAlbum, layer: subject.identity?.layer.rawValue ?? "recording",
             canonicalTitle: subject.identity?.canonicalTitle, catalogue: subject.identity?.catalogue,
             movement: subject.identity?.movement)
@@ -275,7 +489,11 @@ enum ConfiguredResearchTransport {
             var storyAdded = false
             if let storyReply {
                 if let usage = storyReply.usage { usages.append(usage) }
-                if let grounded = ResearchWriter.groundStory(storyReply.text, packet: collection.packet) { story = grounded; storyAdded = true }
+                if let grounded = ResearchWriter.groundStory(storyReply.text, packet: collection.packet) {
+                    let guarded = await StoryTranslationGuard.apply(grounded, packet: collection.packet, client: client)
+                    if let usage = guarded.usage { usages.append(usage) }
+                    story = guarded.story; storyAdded = true
+                }
             }
             known += fresh.leads.compactMap { $0["name"] as? String }
             // A round that found nothing new ends the dive early; the user pays only for what ran.
@@ -304,7 +522,7 @@ enum ConfiguredResearchTransport {
                            hasStory: Bool, hints: ResearchHints, writing: StoryWritingPreferences,
                            progress: (@Sendable (DiscoveryProgressEvent) async -> Void)?) async throws -> ResearchNativeAnswer {
         let effectiveAlbum = subject.album.isEmpty ? (subject.identity?.releaseTitle ?? subject.identity?.edition ?? "") : subject.album
-        let topic = ResearchTopic(id: subject.id, title: subject.title, creator: subject.creator,
+        let topic = ResearchTopic(id: subject.id, title: RecordingVersion.searchTitle(subject.title), creator: subject.creator,
             album: effectiveAlbum, layer: subject.identity?.layer.rawValue ?? "recording",
             canonicalTitle: subject.identity?.canonicalTitle, catalogue: subject.identity?.catalogue,
             movement: subject.identity?.movement)
@@ -351,7 +569,11 @@ enum ConfiguredResearchTransport {
             leads += fresh.leads; relations += fresh.relations
             if let storyReply {
                 if let usage = storyReply.usage { usages.append(usage) }
-                if let grounded = ResearchWriter.groundStory(storyReply.text, packet: collection.packet) { story = grounded }
+                if let grounded = ResearchWriter.groundStory(storyReply.text, packet: collection.packet) {
+                    let guarded = await StoryTranslationGuard.apply(grounded, packet: collection.packet, client: client)
+                    if let usage = guarded.usage { usages.append(usage) }
+                    story = guarded.story
+                }
             }
             known += fresh.leads.compactMap { $0["name"] as? String }
             let novel = DeepResearch.novelNames(fresh.leads, known: &knownNames)
@@ -378,6 +600,8 @@ enum ConfiguredResearchTransport {
         let reply: Result<StoryModelReply, Error>
         let leads: [[String: Any]]
         let relations: [[String: Any]]
+        var rawCount = 0
+        var rejections: [String: Int] = [:]
         var siblingUsage: StoryModelUsage? = nil
         var siblingSearches = 0
         var siblingURLs: [String] = []
@@ -389,8 +613,9 @@ enum ConfiguredResearchTransport {
                                      packet: ResearchMaterialPacket, user: String, knownNames: [String] = []) async -> RelationPart {
         let reply = await attempt { try await client.complete(system: ResearchWriter.relationsSystemRules, user: user, maxTokens: 2500) }
         guard let text = try? reply.get().text,
-              let grounded = try? ResearchWriter.groundRelations(text, packet: packet, knownNames: knownNames) else { return .init(reply: reply, leads: [], relations: []) }
-        var part = RelationPart(reply: reply, leads: grounded.leads, relations: grounded.relations)
+              let grounded = try? ResearchWriter.groundRelationsDetailed(text, packet: packet, knownNames: knownNames) else { return .init(reply: reply, leads: [], relations: []) }
+        var part = RelationPart(reply: reply, leads: grounded.leads, relations: grounded.relations,
+                                rawCount: grounded.rawCount, rejections: grounded.rejections)
         let shows: Set<String> = ["tv", "film", "game"]
         // The song itself, or the piece this recording performs (current → piece → show).
         var origins: Set<String> = ["current", "_piece"]
@@ -424,6 +649,7 @@ enum ConfiguredResearchTransport {
         part.siblingUsage = siblingReply.usage
         let found = ResearchWriter.groundSiblings(siblingReply.text, packet: materials.packet, work: work, workRef: workRef, workAliases: workAliases)
         part = RelationPart(reply: reply, leads: part.leads + found.leads, relations: part.relations + found.relations,
+                            rawCount: part.rawCount, rejections: part.rejections,
                             siblingUsage: part.siblingUsage, siblingSearches: 1,
                             siblingURLs: found.relations.compactMap { $0["url"] as? String })
         return part

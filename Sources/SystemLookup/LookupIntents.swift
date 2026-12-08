@@ -1,40 +1,25 @@
 import AppIntents
 import Foundation
 
-/// Action Button keeps its system execution allowance. Returning .result()
-/// deliberately produces no result snippet and never foregrounds on success.
-struct LookupCurrentSongIntent: LongRunningIntent, CancellableIntent {
+/// 0.5.51 (anson 12-01 night: 「长按 Action 直接跳转 APP 里开始检索就好了，别后台了，这样也能解决检索过程放后台时
+/// 能够顺利进入灵动岛」): the Action Button opens 番外 on the playing song and the lookup starts there, the same
+/// way as tapping it in the app. Because it starts in front, 番外's own Live Activity exists before the reader
+/// leaves, so going home shrinks the app into the island instead of an island appearing afterwards. The
+/// background LongRunningIntent path (system continued-processing UI, ~30 s) is gone. The type keeps its name
+/// so an Action Button already set to it keeps working.
+struct LookupCurrentSongIntent: AppIntent {
     static let title: LocalizedStringResource = "查这首歌"
-    static let description = IntentDescription("查正在听的歌，完成后回番外查看。")
-    static let supportedModes: IntentModes = [.background, .foreground(.dynamic)]
+    static let description = IntentDescription("打开番外，查正在听的歌。")
+    static let supportedModes: IntentModes = .foreground(.immediate)
     static let allowedExecutionTargets: IntentExecutionTargets = [.main]
     static let authenticationPolicy: IntentAuthenticationPolicy = .requiresAuthentication
 
     @MainActor
     func perform() async throws -> some IntentResult {
+        SystemEntryLog.note("intent: open and look up")
         let library = LookupRuntime.shared.library
-        let coordinator = LookupCoordinator.shared
-        let prepared: LookupCoordinator.Prepared
-        do { prepared = try await coordinator.prepareCurrent(in: library) }
-        catch LookupEntryError.openApp {
-            try await continueInForeground(alwaysConfirm: false)
-            library.searchPresented = true
-            return .result()
-        }
-        guard prepared.needsWorker, coordinator.reserveIntent(prepared) else { return .result() }
-        let taskProgress = progress
-        do {
-            try await performBackgroundTask(operation: { @Sendable in
-                try await coordinator.run(prepared, library: library, progress: taskProgress)
-            }, onCancel: { reason in
-                Task { @MainActor in
-                    coordinator.cancel(prepared.receipt.id, userInitiated: reason == .userCancelled)
-                }
-            })
-        } catch {
-            coordinator.abandon(prepared)
-            throw error
-        }
+        // The lookup belongs to the app from here on; the intent returns at once so nothing waits on it.
+        Task { @MainActor in await LookupCoordinator.shared.openAndLookup(in: library) }
         return .result()
     }
 }

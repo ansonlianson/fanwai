@@ -134,7 +134,12 @@ actor MetadataTransport {
         if let referer { request.setValue(referer, forHTTPHeaderField: "Referer") }
         let loaded: (Data, URLResponse)
         do { loaded = try await loader(request) }
-        catch { status = (error as? URLError).map { "urlerror:" + String($0.code.rawValue) } ?? "transport-error"; return nil }
+        catch {
+            status = (error as? URLError).map { "urlerror:" + String($0.code.rawValue) } ?? "transport-error"
+            // Not reachable from here (no VPN for Wikimedia): skip the site for a few minutes (0.5.53).
+            if PublicDatabaseHTTP.unreachable(error) { blocked[scope] = Date().addingTimeInterval(300) }
+            return nil
+        }
         let (data, response) = loaded
         guard let http = response as? HTTPURLResponse else { status = "invalid-response"; return nil }
         status = String(http.statusCode); bytes = data.count

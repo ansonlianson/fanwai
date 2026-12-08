@@ -82,11 +82,21 @@ struct StarFeedbackSubmission: Codable, Sendable {
     }
 }
 
+/// A full-screen cover over the tabs is open (0.5.52: 线索). Alerts that live at the root must then be
+/// shown from inside it: an alert from underneath takes the cover away (seen on the first ☆ in it).
+@MainActor @Observable final class CoverPresentation {
+    static let shared = CoverPresentation()
+    var open = false
+}
+
 struct StarFeedbackConsentPresenter: ViewModifier {
+    /// Attached inside the cover as well as at the root; only the one on top asks.
+    var insideCover = false
     @State private var outbox = StarFeedbackOutbox.shared
+    @State private var cover = CoverPresentation.shared
     func body(content: Content) -> some View {
         content.alert("分享收藏案例", isPresented: Binding(
-            get: { outbox.needsConsent }, set: { if !$0 { outbox.dismissConsent() } })) {
+            get: { outbox.needsConsent && cover.open == insideCover }, set: { if !$0 { outbox.dismissConsent() } })) {
             Button("允许分享") { outbox.setSharing(true) }
             Button("仅在本机收藏", role: .cancel) { outbox.setSharing(false) }
         } message: {

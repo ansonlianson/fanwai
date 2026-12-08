@@ -3,34 +3,37 @@
 </p>
 
 <p align="center">
-  <a href="https://testflight.apple.com/join/TBykrw6v"><img src="https://img.shields.io/badge/TestFlight-%E5%8A%A0%E5%85%A5%E6%B5%8B%E8%AF%95-dbcca6?style=flat-square&labelColor=231c14&logo=apple&logoColor=edebe3" alt="TestFlight"></a>
+  <a href="https://fanwai.xyz/#waitlist"><img src="https://img.shields.io/badge/TestFlight-%E7%94%B3%E8%AF%B7%E6%B5%8B%E8%AF%95-dbcca6?style=flat-square&labelColor=231c14&logo=apple&logoColor=edebe3" alt="TestFlight"></a>
   <img src="https://img.shields.io/badge/iOS-27%2B-dbcca6?style=flat-square&labelColor=231c14&logo=apple&logoColor=edebe3" alt="iOS 27+">
   <img src="https://img.shields.io/badge/Swift-6-dbcca6?style=flat-square&labelColor=231c14&logo=swift&logoColor=edebe3" alt="Swift 6">
-  <a href="CHANGELOG.md"><img src="https://img.shields.io/badge/%E7%89%88%E6%9C%AC-0.5.42%20%2862%29-dbcca6?style=flat-square&labelColor=231c14" alt="0.5.42 (62)"></a>
-  <a href="LICENSE"><img src="https://img.shields.io/badge/%E8%AE%B8%E5%8F%AF-%E4%BF%9D%E7%95%99%E6%89%80%E6%9C%89%E6%9D%83%E5%88%A9-8c8578?style=flat-square&labelColor=231c14" alt="许可 保留所有权利"></a>
+  <a href="CHANGELOG.md"><img src="https://img.shields.io/badge/%E7%89%88%E6%9C%AC-0.5.68%20%2889%29-dbcca6?style=flat-square&labelColor=231c14" alt="0.5.68 (89)"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/%E8%AE%B8%E5%8F%AF-Apache--2.0-dbcca6?style=flat-square&labelColor=231c14" alt="许可 Apache-2.0"></a>
 </p>
 
 <p align="center">
   <b>简体中文</b> · <a href="README.en.md">English</a> · <a href="https://fanwai.xyz">主页</a> · <a href="CHANGELOG.md">更新记录</a> · <a href="https://fanwai.xyz/privacy">隐私说明</a>
 </p>
 
-番外是一个 iPhone App。在 Apple Music 放一首歌，它去找这首歌的来历，还有和它有关的电影、动画、游戏、原曲和翻唱。每段故事都带着出处，点开就能看原文。
+番外是一个 iPhone App。放一首歌，它去找这首歌的来历，还有和它有关的电影、动画、游戏、原曲和翻唱。每段故事都带着出处，点开就能看原文。支持 Apple Music、QQ 音乐和网易云音乐。
+
+<p align="center">
+  <img src=".github/assets/screens.jpg" alt="此刻、唱片墙、线索和查歌服务四个页面" width="100%">
+</p>
+
+<p align="center"><sub>从左到右：此刻、唱片墙、线索、查歌服务。</sub></p>
 
 ## 安装
 
-<a href="https://testflight.apple.com/join/TBykrw6v"><img src="https://img.shields.io/badge/%E5%9C%A8%20TestFlight%20%E5%AE%89%E8%A3%85-dbcca6?style=for-the-badge&labelColor=231c14&logo=apple&logoColor=17130e" alt="在 TestFlight 安装" height="36"></a>
+番外现在用 TestFlight 内测。到 [fanwai.xyz 申请测试](https://fanwai.xyz/#waitlist)，留下称呼和邮箱，通过后 TestFlight 邀请会发到这个邮箱。
 
-1. 在 iPhone 上安装 Apple 的 [TestFlight](https://apps.apple.com/app/testflight/id899247664)。
-2. 用 iPhone 打开 <https://testflight.apple.com/join/TBykrw6v>，点「接受」，再点「安装」。
+需要 iPhone 和 iOS 27。也可以[从源码编译](#从源码编译)，用自己的 DeepSeek 或 OpenAI 密钥。
 
-需要 iPhone 和 iOS 27。公开测试当前为 0.5.40（60）；本仓库 App 源码为 0.5.42 (62)，已进入内部测试。
+## 0.5.68 有什么新变化
 
-## 0.5.42 有什么新变化
-
-- 无需体验码，首次打开选好音乐平台即可进入。
-- 长按故事原文生成分享图，也可以分享作品卡片、关系图和已有的多跳关联。
-- 用操作按钮、主屏小组件或锁屏控制「查这首歌」，查好后回 App 看同一个任务。
-- 收藏支持多选，此刻页菜单里可以打开设置、反馈和联系作者。
+- **可以用自己的密钥查歌。** 在「设置」→「查歌服务」选 DeepSeek、OpenAI，或其他支持 OpenAI Responses 接口的服务，粘贴密钥后自动检查能不能用。
+- **设置重新排了**，分成查歌、播放、隐私、关于四组。
+- **番外的免费查歌只给官方 TestFlight 版。** 服务器用 Apple 的 App Attest 确认请求来自官方安装，自己编译的版本请用自己的密钥。
+- **源码改用 Apache-2.0 许可**，欢迎一起改。
 
 ## 一首歌能翻出什么
 
@@ -43,13 +46,23 @@
 
 1. **安装番外**，见上面的「安装」。
 2. **选你听歌用的 App。** Apple Music 会自动跟着正在播放的歌。QQ 音乐和网易云音乐：在歌曲页点「分享」，复制链接，回到番外粘贴。
-3. **放一首歌。** 卡片先出来，故事要多等一会儿。0.5.42 可以直接查找，也可以在设置里填自己的模型密钥。公开测试版 0.5.40 仍使用原有体验码或自带密钥流程。
+3. **放一首歌。** 不用注册，也不用自己配模型。卡片先出来，故事要多等一会儿。
+
+每台设备每天有一份免费额度。想多查，或想换 GPT 来查，在「设置」→「查歌服务」填自己的密钥。
 
 ## 它是怎么做的
 
-番外先查 Wikidata、MusicBrainz、维基百科这些公开资料库，能确定的关系直接用；剩下的交给你接的大模型联网搜索（DeepSeek 的搜索工具，或 OpenAI Responses 接口自带的网页搜索）。模型写出的关系和故事，番外会拿它引用的原文核对，对不上的不显示。封面和海报来自 iTunes 公开目录、豆瓣和 Wikimedia。
+番外先查 Wikidata、MusicBrainz、维基百科这些公开资料库，能确定的关系直接用；剩下的交给大模型联网查。查法有两种：
 
-番外没有账号系统或广告。收藏和浏览记录默认保存在手机上。用自己的模型密钥时，查找请求直接发给所选服务商。使用番外提供的查找服务时，请求经过中转（`Server/relay`），保留查找歌曲、用量和费用记录。主动提交反馈才会附上当时的歌曲、故事、关联和有限诊断信息。开启收藏用量记录时，收藏和移出可发送对应结果快照，可在 App 内关闭。需要删除记录或了解 90 天保留范围，可查看 [隐私说明](https://fanwai.xyz/privacy)。
+| 查歌服务 | 怎么查 |
+| --- | --- |
+| 番外（官方 TestFlight 版的默认） | 请求经过番外的中转（`Server/relay`），由它用作者的 DeepSeek 账户查，费用作者出。 |
+| DeepSeek（自己的密钥） | 番外先让模型写搜索词，用 DeepSeek 的搜索接口找网页、读原文，再让模型照着原文写。 |
+| OpenAI 或其他服务（自己的密钥） | 用 Responses 接口自带的网页搜索，模型自己搜、自己写，番外记下它看过的网址。 |
+
+模型写出的关系和故事，番外会拿它引用的原文核对，对不上的不显示。封面和海报来自 iTunes 公开目录、豆瓣和 Wikimedia。
+
+番外没有账号系统，不放广告。收藏和浏览记录只在手机上。用自己的密钥时，密钥存在手机的钥匙串里，查歌请求从手机直接发给你选的服务商，不经过番外的服务器。细节见[隐私说明](https://fanwai.xyz/privacy)。
 
 ## 从源码编译
 
@@ -61,9 +74,15 @@ xcodegen generate     # 生成 Pianwai.xcodeproj
 Tools/test.sh         # 编译，并在 iPhone 模拟器上跑单元测试
 ```
 
-公开源码不带模型密钥。装到真机时，需要在 Xcode 配置你自己的开发团队、App 与小组件包名，以及两个 target 共用的 App Group。
+在模拟器里打开就能看到内置的示例歌曲，不需要任何密钥。要查真实的歌，在「设置」→「查歌服务」填你自己的 DeepSeek 或 OpenAI 密钥。
+
+番外的免费查歌服务只认官方 TestFlight 安装：服务器会用 Apple 的 App Attest 核对请求是不是来自作者签名的番外，自己编译的版本连不上它。装到真机时，在 Xcode 里换成你自己的开发团队、App 和小组件的包名，以及两个 target 共用的 App Group。
 
 公开仓库里，内置示例用到的专辑封面、电影海报和人物照片换成了灰色占位图，版权归各自权利人；App 安装包里是原图。读取内部评测材料、或者用到网站文章存档的测试不在公开仓库里。
+
+## 一起改
+
+欢迎提 Issue 和 Pull Request：修 bug、改界面、调动画、加功能、聊想法都可以。动手前可以先开个 Issue 说说打算，大的改动先对一下方向。具体做法见 [CONTRIBUTING.md](CONTRIBUTING.md)。
 
 ## 仓库结构
 
@@ -73,19 +92,20 @@ Sources/          App（SwiftUI，iOS 27）
   Catalog/        Apple Music 和 iTunes 曲库、作品身份
   Archive/        本机保存的作品、关系和故事
   Playback/       正在播放、QQ 音乐和网易云音乐、插播
-  Shop/           唱片店界面：此刻、唱片箱、灯光
-  Map/            关系图
-  Onboarding/     首次打开的引导和查找服务授权
-  Settings/       模型服务、写法、用量
-  Feedback/       当前结果快照、待发送队列与反馈提交
+  Shop/           唱片店界面：此刻、唱片墙、唱片箱、灯光
+  Map/            线索
+  Onboarding/     首次打开、官方查歌服务的登记（App Attest）
+  Settings/       设置、查歌服务、模型连接
+  Feedback/       结果反馈与待发送队列
   Sharing/        故事及关联分享图
+  SystemLookup/   操作按钮、锁屏和快捷指令的「查这首歌」
   Support/        图片、字体等公共部分
 LookupWidgets/    主屏小组件与锁屏控制
 SharedLookup/     查找进度与系统入口共享代码
 Resources/        界面图片和内置数据
 Tests/  UITests/  单元测试、界面测试
 Server/
-  relay/          查找中转、管理后台与结果反馈（Go，只用标准库）
+  relay/          官方查歌中转、App Attest 校验、管理后台、反馈和测试申请（Go，只用标准库）
   site/           fanwai.xyz 的网页
   deploy/         Caddy、systemd 和部署脚本
 Design/prompts/   查找和写故事用的提示词
@@ -94,22 +114,18 @@ project.yml       XcodeGen 工程配置
 
 ## 版本
 
-每个公开版本是一份经过分发处理的源码快照，标签写作 `v<版本>-<构建号>`。当前 App 源码版本 0.5.42 (62)，对应同号 TestFlight 构建；服务器源码对应已部署的免码查找与反馈服务。来源及公开处理见 [源码说明](SOURCE.md)，改了什么见 [更新记录](CHANGELOG.md)。开发过程中的记录不在这里。
+每个公开版本是一份源码快照，和同号的 TestFlight 构建是同一份代码，标签写作 `v<版本>-<构建号>`。当前版本 0.5.68 (89)，改了什么见[更新记录](CHANGELOG.md)。
 
 ## 反馈
 
-- **0.5.39 起**：此刻页右上「更多」→「反馈」→「提交反馈」，可直接反馈当时的故事与关联；不会重新查歌或扣体验次数。
-- 显示「已收到」表示已送达；「已保存，稍后发送」表示先留在手机，联网或回到 App 后补发。
-- 旧版本可在 TestFlight 里用「发送 Beta 版反馈」，截屏后也会弹出。
-- 其他联系方式见 [fanwai.xyz](https://fanwai.xyz/support)。
+- 用番外时遇到的问题、想要的功能，在本仓库开 [Issue](https://github.com/ansonlianson/fanwai/issues)。
+- TestFlight 测试者也可以在番外里点此刻页右上「更多」→「反馈结果」，或在 TestFlight 里「发送 Beta 版反馈」。
 - 安全问题请在本仓库的 [Security › Report a vulnerability](https://github.com/ansonlianson/fanwai/security/advisories/new) 私下提交，不要公开发布。
-
-这个仓库不收 Issue 和 Pull Request。
 
 ## 许可
 
-源码公开，只供阅读。**这不是开源项目**：著作权归作者所有，未经书面许可不得复制、修改、分发，也不得用来编译、发布任何应用或服务。详见 [LICENSE](LICENSE)。
+源代码按 [Apache License 2.0](LICENSE) 授权：可以使用、修改、再发布，也可以商用。「番外」名字和 App 图标不在许可范围内，基于这份代码发布自己的 App 时，请换一个名字和图标。详见 [NOTICE](NOTICE)。
 
 ---
 
-<sub>© 2026 anson · Apple Music、QQ 音乐、网易云音乐、DeepSeek 等名称和图标归各自权利人所有。</sub>
+<sub>© 2026 anson · Apple Music、QQ 音乐、网易云音乐、DeepSeek、OpenAI 等名称和图标归各自权利人所有。</sub>

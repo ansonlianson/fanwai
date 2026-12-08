@@ -194,7 +194,7 @@ struct RecordCrate: View {
         ZStack(alignment: .top) {
             CrateWoodPanel()
             Button(action: onGraph) {
-                Label("关系图", systemImage: "point.3.connected.trianglepath.dotted")
+                Label { Text(RelationBookletView.name) } icon: { TrailMark(size: 14) }
                     .font(.system(size: 12.5, weight: .semibold))
                     .opacity(searching ? 0.55 : 1)
                 .frame(width: 104, height: availableHeight == nil ? 34 : 28).foregroundStyle(ArtworkPalette.paperInk)
@@ -204,7 +204,7 @@ struct RecordCrate: View {
                 .shadow(color: .black.opacity(0.60), radius: 0.7, y: 1)
             }.buttonStyle(CratePlaqueStyle()).padding(.top, (frontHeight-(availableHeight == nil ? 40 : 34))/2)
                 .opacity(graphEnabled || searching ? 1 : 0).allowsHitTesting(graphEnabled).accessibilityHidden(!graphEnabled && !searching)
-                .disabled(searching || items.isEmpty || !graphEnabled).accessibilityLabel("关系图").accessibilityIdentifier("now-graph")
+                .disabled(searching || items.isEmpty || !graphEnabled).accessibilityLabel(RelationBookletView.name).accessibilityIdentifier("now-graph")
             if !searching && !items.isEmpty {
                 let page = pages.first { $0.id == windowID } ?? pages.first
                 Text(pages.count > 1 ? "\((page?.start ?? 0)+1)–\((page?.start ?? 0)+(page?.items.count ?? 0)) / \(items.count)" : "\(items.count)")

@@ -149,6 +149,9 @@ final class LookupCoordinator {
         try? store.put(receipt); lastReceipt = receipt; onChange?(receipt)
     }
     func cancel(_ id: UUID, userInitiated: Bool = true) {
+        #if DEBUG && targetEnvironment(simulator)
+        if ProcessInfo.processInfo.arguments.contains("--ui-u41-transfer"), U41IslandTransferReview.shared.cancelIfOwned(id) { return }
+        #endif
         guard let receipt = store.records[id], receipt.state == .running || (userInitiated && receipt.state == .interrupted) else { return }
         research.stop(receipt.subjectID, userInitiated: userInitiated)
     }

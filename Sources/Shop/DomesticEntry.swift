@@ -146,16 +146,26 @@ struct DomesticHooks: ViewModifier {
             .onChange(of: library.playbackPlatform) { _, _ in checkClipboard() }
             .task(id: library.onboardingDone) {
                 await TrialAccess.shared.loadConfiguration()
-                if library.onboardingDone, !StoryModelSettings.shared.hasKey { await TrialAccess.shared.refresh() }
+                // 0.5.68: the official build registers its App Attest key here, after the first frame.
+                if library.onboardingDone, !StoryModelSettings.shared.usesOwnService { await TrialAccess.shared.refresh() }
             }
             .onChange(of: scenePhase) { _, phase in
-                if phase == .active, library.onboardingDone, !StoryModelSettings.shared.hasKey {
+                if phase == .active, library.onboardingDone, !StoryModelSettings.shared.usesOwnService {
                     Task { await TrialAccess.shared.refresh() }
                 }
             }
             .onChange(of: library.listening.lastReceipt?.id) { _, _ in
                 guard let receipt = library.listening.lastReceipt, receipt.platform != .apple else { return }
-                toast = receipt.accepted ? "已在\(receipt.platform.title)打开" : "没能打开\(receipt.platform.title)"
+                if receipt.copied != nil {
+                    // Opened the app with the name on the clipboard; the notice was shown before leaving.
+                    if !receipt.accepted { toast = "没有装\(receipt.platform.title)，歌名和歌手已复制" }
+                    return
+                }
+                if receipt.accepted {
+                    toast = receipt.openedNativeApp ? "已在\(receipt.platform.title)打开" : "已打开歌曲页面"
+                } else {
+                    toast = "没能打开\(receipt.platform.title)"
+                }
             }
             .fullScreenCover(isPresented: $askPlatform) {
                 OnboardingFlow { outcome in

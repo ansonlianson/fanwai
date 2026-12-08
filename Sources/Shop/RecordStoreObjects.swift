@@ -241,39 +241,17 @@ struct PhysicalObject: View {
             } else { PaperStock(dark: kind.objectKind == .video) }
         } else {
         switch kind.objectKind {
-        case .song:
-            VStack(alignment: .leading, spacing: 0) {
-                Text(title).font(.custom(DesignFonts.editorialName, size: 10.5 * scale))
-                    .lineLimit(3).minimumScaleFactor(0.65)
-                Spacer(minLength: 0)
-                Text(subtitle).font(.system(size: 7.5 * scale, weight: .medium))
-                    .foregroundStyle(ArtworkPalette.paperInk.opacity(0.6)).lineLimit(2)
-            }
-            .padding(7 * scale).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-            .opacity(printed ? 1 : 0)
-            .foregroundStyle(ArtworkPalette.paperInk).background(PaperStock())
-            .overlay(alignment: .bottomTrailing) {
-                Circle().stroke(ArtworkPalette.paperInk.opacity(0.35), lineWidth: scale)
-                    .frame(width: 12 * scale, height: 12 * scale).padding(7 * scale)
-                    .opacity(printed ? 1 : 0)
-            }
         case .person:
             PaperStock()
-        case .film, .game, .book, .manga:
-            HStack(spacing: 1.44 * scale) {
-                let columns = title.split(whereSeparator: \.isWhitespace).map { Array($0.prefix(7)) }
-                ForEach(Array(columns.reversed().enumerated()), id: \.offset) { _, column in
-                    VStack(spacing: 1.44 * scale) {
-                        ForEach(Array(column.enumerated()), id: \.offset) { _, glyph in
-                            Text(String(glyph)).font(.custom(DesignFonts.editorialName, size: 12 * scale))
-                                .frame(height: 12 * scale)
-                        }
-                    }
-                }
+        case .song, .film, .game, .book, .manga:
+            // 0.5.51 covers v4: the same stand-in the shop's photographed objects use.
+            GeometryReader { proxy in
+                Image(uiImage: PrintedCoverArt.face(PrintedFace(seed: kind, title: title, creator: subtitle),
+                                                    size: CGSize(width: proxy.size.width * 3, height: proxy.size.height * 3)))
+                    .resizable().interpolation(.high)
             }
             .opacity(printed ? 1 : 0)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .foregroundStyle(ArtworkPalette.paper).background(InkStock(index: inkIndex ?? ObjectInk.index(fallbackID)))
+            .background(PaperStock())
         default:
             Text(title).font(.custom(DesignFonts.editorialName, size: 11))
                 .multilineTextAlignment(.center).lineLimit(2).truncationMode(.tail).opacity(titled ? 1 : 0)

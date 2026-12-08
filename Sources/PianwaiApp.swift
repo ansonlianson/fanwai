@@ -25,7 +25,8 @@ struct PianwaiApp: App {
             LookupRuntime.shared.attach(library)
             return library
         }
-        if preferences !== UserDefaults.standard, arguments.contains("--ui-isolate-data"), arguments.contains("--ui-platform-fixtures") {
+        if preferences !== UserDefaults.standard, arguments.contains("--ui-isolate-data"), arguments.contains("--ui-platform-fixtures"),
+           !arguments.contains(where: { $0.hasPrefix("--ui-track=") }) {
             return Library(defaults: preferences, music: NoApplePlatformFixture())
         }
         // Isolated visual failure cases, never real playback or user storage.
@@ -48,6 +49,18 @@ struct PianwaiApp: App {
             let parts = raw.dropFirst(11).split(separator: "|", omittingEmptySubsequences: false).map(String.init)
             if parts.count >= 3 {
                 let library = Library(defaults: preferences, music: SimulatorPlaybackFixture(mode: .poolJP, track: (parts[0], parts[1], parts[2])))
+                if arguments.contains("--ui-isolate-data"), arguments.contains("--ui-u41-album"), parts[0] == "941001" {
+                    let song = WorkID(rawValue: "apple:song:941001")!
+                    let album = WorkID(rawValue: "apple:album:941003")!
+                    var art = ""
+                    if let path = ProcessInfo.processInfo.environment["PIANWAI_U41_COVER"], path.hasSuffix("/aliens-user-cover.jpg") {
+                        art = ObservedArtwork.remember(identity: "U41-Aliens") { UIImage(contentsOfFile: path) } ?? ""
+                    }
+                    try? library.catalog.merge(.init(works: [
+                        .init(id: album, title: "3", creator: "", kind: "专辑", art: art, detail: "", url: nil),
+                        .init(id: song, title: "Aliens", creator: "KIRINJI", kind: "歌曲", art: art, detail: "", url: nil, linkedAlbumID: album)
+                    ], relations: []))
+                }
                 DiscoveryReviewReplay.preload(library.catalog)
                 return library
             }
@@ -131,10 +144,25 @@ struct PianwaiApp: App {
         WindowGroup {
             Group {
                 #if DEBUG && targetEnvironment(simulator)
-                if ProcessInfo.processInfo.arguments.contains("--ui-isolate-data"), ProcessInfo.processInfo.arguments.contains("--ui-u36-integration") {
-                    U36LookupIntegrationReview()
+                if ProcessInfo.processInfo.arguments.contains("--ui-isolate-data"), ProcessInfo.processInfo.arguments.contains("--req1203-plate") {
+                    GeometryReader { geo in
+                        let r = geo.size.width / 402
+                        Image(uiImage: ShopPlates.shared.worldImage("world/wall-top.jpg")).resizable()
+                            .frame(width: geo.size.width, height: ShopWorld.wallTopRect.height * r)
+                            .offset(y: ShopWorld.wallTopRect.minY * r)
+                    }.ignoresSafeArea()
+                } else if ProcessInfo.processInfo.arguments.contains("--ui-isolate-data"), ProcessInfo.processInfo.arguments.contains("--ui-u36-integration") {
+                    if ProcessInfo.processInfo.arguments.contains("--ui-u41-transfer") {
+                        U41IslandTransferScreen()
+                    } else { U36LookupIntegrationReview() }
                 } else if ProcessInfo.processInfo.arguments.contains("--ui-isolate-data"), ProcessInfo.processInfo.arguments.contains("--ui-u21-artwork") {
                     U21ArtworkFixture()
+                } else if ProcessInfo.processInfo.arguments.contains("--ui-r3-island") {
+                    V0548IslandReview()
+                } else if ProcessInfo.processInfo.arguments.contains("--ui-story-quotes") {
+                    V0548StoryQuotesReview()
+                } else if ProcessInfo.processInfo.arguments.contains("--ui-story-ab") {
+                    StoryABReview()
                 } else if ProcessInfo.processInfo.arguments.contains("-designGallery") {
                     DesignGallery()
                 } else { RootView() }
@@ -147,14 +175,17 @@ struct PianwaiApp: App {
                 .environment(\.sourceAvailabilityService, sourceAvailabilityService)
                 .tint(library.visualDirection.accent)
                 .onOpenURL { url in
+                    UsageStats.shared.cameFrom(url)
                     Task { await LookupCoordinator.shared.handle(url, library: library) }
                 }
                 .onChange(of: scenePhase) { _, phase in
                     if phase == .active {
                         LookupCoordinator.shared.openPending(in: library)
+                        UsageStats.shared.foreground()
                         Task { await ResultFeedbackOutbox.shared.flush(); await StarFeedbackOutbox.shared.flush() }
                     } else if phase == .background {
                         library.flushPendingWritesBeforeTermination()
+                        UsageStats.shared.flushNow()
                     }
                 }
                 .task {

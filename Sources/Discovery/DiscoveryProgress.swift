@@ -14,14 +14,18 @@ struct DiscoveryJob: Codable, Sendable {
     enum StoryResult: String, Codable { case present, notFound, rejected, notAsked }
     /// Why a lookup failed, when the reader can do something about it other than trying again.
     enum Failure: String, Codable, Sendable {
-        case balance, key, model, network
+        case balance, key, model, network, serviceBudget, personalDailyBudget, updateRequired
+        var budgetPaused: Bool { self == .serviceBudget || self == .personalDailyBudget }
         static func reason(_ error: Error) -> Self {
-            func status(_ code: Int) -> Self { code == 402 ? .balance : [401, 403].contains(code) ? .key : .network }
+            func status(_ code: Int) -> Self { code == 402 ? .balance : [401, 403].contains(code) ? .key : code == 426 ? .updateRequired : .network }
             if let error = error as? StoryModelError {
                 switch error {
                 case .insufficientBalance: return .balance
                 case .invalidKey: return .key
                 case .unavailableModel: return .model
+                case .personalDailyBudget: return .personalDailyBudget
+                case .serviceBudget: return .serviceBudget
+                case .updateRequired: return .updateRequired
                 case .connection: return .network
                 }
             }
@@ -43,11 +47,14 @@ struct DiscoveryJob: Codable, Sendable {
         }
         /// One short line; `provider` is the service the reader chose (DeepSeek, …).
         func line(provider: String) -> String {
-            let name = provider.isEmpty || provider == "自定义" ? "模型服务" : provider + (provider.unicodeScalars.last?.isASCII == true ? " " : "")
+            let name = provider.isEmpty || provider == "自定义" || provider == "其他服务" ? "模型服务" : provider + (provider.unicodeScalars.last?.isASCII == true ? " " : "")
             switch self {
             case .balance: return name + "余额不足"
             case .key: return name + "的 API Key 用不了"
             case .model: return "选的模型用不了"
+            case .personalDailyBudget: return StoryModelError.personalDailyBudget.rawValue + "，请联系作者"
+            case .serviceBudget: return StoryModelError.serviceBudget.rawValue
+            case .updateRequired: return StoryModelError.updateRequired.rawValue
             case .network: return "没连上资料"
             }
         }
@@ -70,6 +77,14 @@ struct DiscoveryJob: Codable, Sendable {
     var failures = 0
     var failure: Failure? = nil
     var receivedCount: Int?
+    /// Names checked so far and how many there are (R3 island: 「核对 6 个名字 · 第 4 个」).
+    var checked: Int? = nil
+    var checkTotal: Int? = nil
+    /// The lookup the reader asked for, shown on the island (R3); only these continue on return.
+    var island: Bool? = nil
+    /// The relay's name for this lookup (TrialRelay.Lookup.run). A lookup paused when the reader left
+    /// keeps it when it continues, so the relay hands back the answers it finished meanwhile.
+    var run: String? = nil
     var background: String? = nil
     /// A 深挖 ran on this lookup; the page then offers no further 深挖 (anson 11-18 17:30).
     var deepened: Bool? = nil
@@ -91,10 +106,11 @@ final class DiscoveryJobs {
             values[job.subjectID] = job
         }
     }
-    func start(_ subject: LeadSubject, userInitiated: Bool) {
+    func start(_ subject: LeadSubject, userInitiated: Bool, run: String? = nil) {
         var job = DiscoveryJob(subjectID: subject.id, title: subject.title, userInitiated: userInitiated)
         job.startedAt = clock(); job.stageStartedAt = job.startedAt
         job.failures = values[subject.id].flatMap { Date().timeIntervalSince($0.startedAt) < 1800 ? $0.failures : nil } ?? 0
+        job.run = run ?? TrialRelay.newRun()
         put(job)
     }
     func event(_ event: DiscoveryProgressEvent, id: String) {
@@ -120,6 +136,7 @@ final class DiscoveryJobs {
             job.lastEvent = "找到 \(count) 个名字，逐个核对"
         case .checking(let name, let index, let total):
             job.phase = .checking; job.lastEvent = "核对　\(name)（\(index)/\(total)）"
+            job.checked = max(job.checked ?? 0, index); job.checkTotal = total
             job.units = max(job.units, total == 0 ? 18 : 10 + Int(ceil(8 * Double(index) / Double(total))))
         case .storyChecked:
             // Story is checked before metadata in the current pipeline. Its
@@ -155,6 +172,10 @@ final class DiscoveryJobs {
     func background(_ status: String, id: String) {
         guard var job = values[id] else { return }
         job.background = status; put(job)
+    }
+    func markIsland(_ id: String) {
+        guard var job = values[id] else { return }
+        job.island = true; put(job)
     }
     @discardableResult
     func observe(_ change: @escaping @MainActor (DiscoveryJob) -> Void) -> UUID {

@@ -11,7 +11,9 @@ import XCTest
         configuration.protocolClasses = [OpenAccessProtocol.self]
         configuration.httpAdditionalHeaders = ["X-U40-Test": OpenAccessProtocol.registry.insert(stub)]
         let session = URLSession(configuration: configuration)
-        let access = TrialAccess(token: nil, total: 0, used: 0, defaults: defaults, session: session, automatic: true)
+        // 0.5.68: the open-access path is the fallback of an official build without App Attest.
+        let access = TrialAccess(token: nil, total: 0, used: 0, defaults: defaults, session: session, automatic: true,
+                                 official: true, attest: DeviceAttest(attest: NoAppAttest(), store: MemoryAttestStore()))
         return (access, stub, defaults, session)
     }
 
@@ -70,6 +72,12 @@ import XCTest
     }
 }
 
+private struct NoAppAttest: AppAttesting {
+    var isSupported: Bool { false }
+    func generateKey() async throws -> String { throw URLError(.unsupportedURL) }
+    func attestKey(_ keyID: String, clientDataHash: Data) async throws -> Data { throw URLError(.unsupportedURL) }
+    func generateAssertion(_ keyID: String, clientDataHash: Data) async throws -> Data { throw URLError(.unsupportedURL) }
+}
 private final class OpenAccessStub: @unchecked Sendable {
     private let lock = NSLock()
     private var recorded: [URLRequest] = []

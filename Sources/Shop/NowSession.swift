@@ -31,30 +31,54 @@ final class NowSession {
         false
         #endif
     }
+    let platform: PlaybackPlatform
     private let defaults: UserDefaults
     private let freeze: Bool
     private var appeared = Set<String>()
-    var entity: SeedGraph.Entity { liveEntity ?? SeedNowContent.entity(entityID)! }
+    /// Never a crash for a missing preset: a release build has no seed records, so anything that
+    /// is not the live (or last) song falls back to the 海街日记 welcome song.
+    var entity: SeedGraph.Entity {
+        liveEntity ?? SeedNowContent.entity(entityID) ?? BundledWelcomeCase.entity
+            ?? SeedGraph.Entity(id: entityID, kind: .song, title: "", subtitle: "", artworkAsset: nil, fallbackGlyph: nil, hook: "", actions: [])
+    }
     var visibleStations: [NowStation] { Array(stations.prefix(stationLimit)) }
 
-    init(arguments: [String] = ProcessInfo.processInfo.arguments, defaults: UserDefaults? = nil) {
+    init(arguments: [String] = ProcessInfo.processInfo.arguments, defaults: UserDefaults? = nil, platform selectedPlatform: PlaybackPlatform? = nil) {
         let requested = arguments.contains("-nowState") ? NowState.requested(in: arguments) : .idle
         let preferences = defaults ?? Self.preferences(arguments)
+        let platform = selectedPlatform ?? preferences.string(forKey: "playback.platform.v1").flatMap(PlaybackPlatform.init(rawValue:)) ?? .apple
+        self.platform = platform
         state = requested
         self.defaults = preferences
         freeze = arguments.contains("-freezeNowState")
         switch requested {
         case .idle:
-            let saved = preferences.string(forKey: "redesign.lastEntity") ?? (arguments.contains("-nowState") ? "utada" : "pool")
-            if let data = preferences.data(forKey: "redesign.lastLiveEntity"),
-               let cached = try? JSONDecoder().decode(SeedGraph.Entity.self, from: data), cached.id == saved {
+            let saved = preferences.string(forKey: "redesign.lastEntity")
+            let legacyData = preferences.data(forKey: "redesign.lastLiveEntity")
+            let legacy = legacyData.flatMap { try? JSONDecoder().decode(SeedGraph.Entity.self, from: $0) }
+                .flatMap { $0.id == saved ? $0 : nil }
+            // In build 87 a single slot mixed MusicKit observations and imported records.
+            // Only a provider-prefixed ID identifies a domestic import in that slot.
+            let domesticSource = [PlaybackPlatform.qq, .netease].first { legacy?.id.hasPrefix($0.rawValue + ":song:") == true }
+            if let domesticSource, let legacyData, preferences.data(forKey: Self.counterKey(domesticSource)) == nil {
+                preferences.set(legacyData, forKey: Self.counterKey(domesticSource))
+            }
+            let cached: SeedGraph.Entity?
+            if platform == .apple {
+                cached = domesticSource == nil ? legacy : nil
+            } else {
+                cached = preferences.data(forKey: Self.counterKey(platform))
+                    .flatMap { try? JSONDecoder().decode(SeedGraph.Entity.self, from: $0) }
+            }
+            if let cached {
                 liveEntity = cached; entityID = cached.id
-            } else if (preferences.string(forKey: "redesign.lastEntity") != nil || arguments.contains("-nowState")),
-                      SeedNowContent.entity(saved) != nil {
-                entityID = saved
-            } else if !arguments.contains("-nowState"), let welcome = BundledWelcomeCase.entity {
+            } else if platform == .apple, let seed = saved ?? (arguments.contains("-nowState") ? "utada" : nil),
+                      SeedNowContent.entity(seed) != nil {
+                entityID = seed
+            } else if !arguments.contains("-nowState") || !PresetContent.enabled, let welcome = BundledWelcomeCase.entity {
+                // 0.5.46: with no song played yet, the 海街日记 welcome song is the only preset.
                 liveEntity = welcome; entityID = welcome.id; isWelcomeCase = true
-            } else { entityID = SeedNowContent.entity(saved) != nil ? saved : "pool" }
+            } else { entityID = "pool" }
             appeared = ["pool", "film", "jane"]
         case .sparse: entityID = "actor"
         default: entityID = "pool"
@@ -82,6 +106,7 @@ final class NowSession {
     /// Playback metadata is separate from the object the reader has open. The
     /// first observation initializes the page; subsequent tracks offer a switch.
     func receiveLiveTrack(_ track: SeedGraph.Entity?, preserveReading: Bool = false) {
+        guard platform == .apple else { return }
         guard let track else { if !receivedLivePlayback { state = .idle }; return }
         if !receivedLivePlayback && !preserveReading {
             isWelcomeCase = false
@@ -138,12 +163,15 @@ final class NowSession {
     }
     /// True once a real song (played or brought in) is on the counter, not the bundled placeholder.
     var holdsRecord: Bool { liveEntity != nil && !isWelcomeCase }
+    private static func counterKey(_ platform: PlaybackPlatform) -> String {
+        "redesign.counter." + platform.rawValue
+    }
     func remember(_ id: String) {
         guard !(isWelcomeCase && id == entityID) else { return }
         guard SeedNowContent.entity(id) != nil || liveEntity?.id == id else { return }
-        defaults.set(id, forKey: "redesign.lastEntity")
+        if platform == .apple { defaults.set(id, forKey: "redesign.lastEntity") }
         if let liveEntity, liveEntity.id == id, let data = try? JSONEncoder().encode(liveEntity) {
-            defaults.set(data, forKey: "redesign.lastLiveEntity")
+            defaults.set(data, forKey: platform == .apple ? "redesign.lastLiveEntity" : Self.counterKey(platform))
         }
     }
     func prepare() async {

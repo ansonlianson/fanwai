@@ -371,7 +371,7 @@ struct WorkPage: View {
         HStack {
             Text("关联").font(.title2.bold())
             Spacer()
-            NavigationLink(value: Route.connections(id)) { Label("关系图", systemImage: "point.3.connected.trianglepath.dotted").font(.subheadline.weight(.medium)) }
+            NavigationLink(value: Route.connections(id)) { Label { Text(RelationBookletView.name) } icon: { TrailMark(size: 16) }.font(.subheadline.weight(.medium)) }
                 .accessibilityLabel("查看全部关联").buttonStyle(.glass).tint(library.visualDirection.accent)
         }
     }

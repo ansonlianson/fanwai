@@ -9,6 +9,7 @@ struct PullOutArticle<Header: View, Empty: View>: View {
     let restTitleTop: CGFloat
     let expandedTitleTop: CGFloat
     let fadeStart: CGFloat
+    let fadeEnd: CGFloat
     let bottomInset: CGFloat
     let onName: (StoryTextLinks.Target, Source) -> Void
     /// One verified picture for the story (StoryPhoto.pick); nil means none.
@@ -30,7 +31,8 @@ struct PullOutArticle<Header: View, Empty: View>: View {
     private var snapshot: PullOutStorySnapshot? { reader.pinned ?? current }
     private var cardTop: CGFloat { restTitleTop - 20 }
     private var travel: CGFloat { max(1, restTitleTop - expandedTitleTop) }
-    private var bodySize: CGFloat { min(28, max(14, preferredBody)) }
+    @Environment(\.shopReadingWall) private var shopReadingWall
+    private var bodySize: CGFloat { min(28, max(14, preferredBody * (shopReadingWall ? 17.5/16 : 1))) }
 
     var body: some View {
         PullOutArticleSurface(reader: reader, origin: cardTop, width: width, height: max(1, height - (expandedTitleTop - 20))) {
@@ -40,12 +42,15 @@ struct PullOutArticle<Header: View, Empty: View>: View {
                         header()
                         if let selected = snapshot {
                             if let scope = selected.scope {
-                                Text(scope).font(.system(size: 12)).foregroundStyle(ArtworkPalette.tx3)
-                                    .padding(.top, 16).accessibilityIdentifier("story-subject")
+                                Text(scope).font(.custom("PingFangSC-Medium", fixedSize: 12.5)).tracking(0.5)
+                                    .foregroundStyle(StoryQuoteStyle.brass).frame(height: 16)
+                                    .accessibilityIdentifier("story-subject").padding(.top, 14)
                             }
                             let links = StoryInteractionPolicy.links(selected.story, subjectID: selected.subject, library: library)
-                            PullOutLinkedText(text: selected.story.body, links: links, size: bodySize, onName: { onName($0, selected.story.source) }, onShare: { excerpt in
-                                sharing = ShareCapture.story(selected.story, subjectID: selected.subject, excerpt: excerpt, library: library)
+                            StoryQuotedBody(story: selected.story, links: links, size: bodySize, onName: { onName($0, selected.story.source) }, onShare: { excerpt in
+                                sharing = ShareCapture.story(selected.story, readingWork: selected.readingWork, excerpt: excerpt)
+                            }, onShareGolden: { quote in
+                                sharing = ShareCapture.golden(selected.story, quote: quote, readingWork: selected.readingWork)
                             })
                                 .padding(.top, selected.scope == nil ? 16 : 6)
                             if let photo { StoryPrintPhoto(photo: photo).padding(.top, 24) }
@@ -78,7 +83,8 @@ struct PullOutArticle<Header: View, Empty: View>: View {
                 }
                 // This tap surface shares the ancestor pan recognizer. A drag
                 // starting in the dimmed lines remains a drag, never a button tap.
-                PullOutExpandArea(reader: reader, width: width, y: fadeStart - cardTop, height: 66 * width / 402)
+                PullOutExpandArea(reader: reader, width: width, y: fadeStart - cardTop,
+                                  height: max(0, fadeEnd - fadeStart))
             }
             .contentShape(.rect)
             .gesture(ReaderVerticalPan(reader: reader, began: dragBegan, changed: dragChanged, ended: dragEnded))
@@ -110,7 +116,7 @@ struct PullOutArticle<Header: View, Empty: View>: View {
             let p = reader.progress; reader.travel = value
             withoutAnimation { reader.move(to: p * value) }
         }
-        .sheet(item: $sharing) { SharePreview(content: $0) }
+        .sharePreview($sharing)
     }
 
     private func restoreAfterLayout() {
@@ -126,6 +132,7 @@ struct PullOutArticle<Header: View, Empty: View>: View {
         }
     }
     private func dragBegan(_ mode: ReaderVerticalPan.Mode, _ time: TimeInterval) {
+        if mode == .opening { reader.openingMeasure = PerfAction("story") }
         waitingForTop = false; restoreTask?.cancel(); scrollToRestore = nil
         reader.generation += 1; dragMode = mode
         reader.dragOrigin = reader.presentedOffset
@@ -193,6 +200,8 @@ struct PullOutArticle<Header: View, Empty: View>: View {
         } else { settle(expanded: false) }
     }
     private func settle(expanded: Bool, velocity: CGFloat = 0) {
+        let measure = reader.openingMeasure
+        reader.openingMeasure = nil
         reader.generation += 1; let generation = reader.generation
         let target = expanded ? travel : 0
         if expanded { reader.pinned = reader.pinned ?? current }
@@ -205,6 +214,7 @@ struct PullOutArticle<Header: View, Empty: View>: View {
             reader.move(to: target)
             withTransaction(Transaction(animation: cabinetAnimation)) { reader.moveCabinet(to: expanded ? 1 : 0) }
         } completion: {
+            measure?.finish()
             guard reader.generation == generation else { return }
             reader.phase = expanded ? .expanded : .rest
             reader.presentedOffset = target; reader.presentedCabinet = expanded ? 1 : 0; reader.feedback += 1
@@ -225,7 +235,10 @@ struct PullOutExpandArea: View {
     var body: some View {
         if reader.canExpand {
             Color.clear.frame(width: width, height: height).contentShape(.rect)
-                .onTapGesture { reader.openRequest += 1 }
+                .onTapGesture {
+                    reader.openingMeasure = PerfAction("story")
+                    reader.openRequest += 1
+                }
                 .accessibilityElement(children: .ignore).accessibilityAddTraits(.isButton)
                 .accessibilityLabel("展开故事").accessibilityIdentifier("story-expand")
                 .allowsHitTesting(max(reader.progress, reader.cabinet) < 0.05)
@@ -331,7 +344,14 @@ struct PullOutLinkedText: UIViewRepresentable {
     let links: StoryTextLinks
     let size: CGFloat
     let onName: (StoryTextLinks.Target) -> Void
-    var onShare: ((String) -> Void)? = nil
+    var onShare: ((StoryShareSelection) -> Void)? = nil
+    /// Quotes with originals in this text (0.5.48): brass quotation marks, tap to open the original.
+    var quotes: [StoryQuote] = []
+    var open: Set<String> = []
+    var onQuote: ((StoryQuote) -> Void)? = nil
+    /// 0.5.50: the opening paragraph reads as the standfirst — a little larger and fully inked — and a
+    /// long press anywhere in it takes the whole paragraph (anson 12-01: 「他本身是一个总起句，样式看起来就可以整段选中」).
+    var lede = false
     func makeCoordinator() -> Coordinator { Coordinator(self) }
     func makeUIView(context: Context) -> UITextView {
         let view = StorySelectionTextView(); view.isEditable = false; view.isScrollEnabled = false
@@ -345,20 +365,59 @@ struct PullOutLinkedText: UIViewRepresentable {
     func updateUIView(_ view: UITextView, context: Context) {
         context.coordinator.parent = self
         (view as? StorySelectionTextView)?.onShare = onShare
-        guard context.coordinator.text != text || context.coordinator.targets != links.targets || context.coordinator.size != size else { return }
+        (view as? StorySelectionTextView)?.selectsWholeText = lede
+        guard context.coordinator.text != text || context.coordinator.targets != links.targets || context.coordinator.size != size
+                || context.coordinator.quotes != quotes || context.coordinator.open != open || context.coordinator.lede != lede else { return }
         context.coordinator.text = text; context.coordinator.targets = links.targets; context.coordinator.size = size
-        let clean = StoryTextPresentation.clean(text), value = NSMutableAttributedString(string: clean)
-        let paragraph = NSMutableParagraphStyle(); paragraph.minimumLineHeight = size * 1.5625; paragraph.maximumLineHeight = size * 1.5625
-        paragraph.lineBreakStrategy = []; paragraph.lineBreakMode = .byWordWrapping
-        value.addAttributes([.font: UIFont.systemFont(ofSize: size), .foregroundColor: UIColor(red: 0.93, green: 0.92, blue: 0.89, alpha: 0.88), .paragraphStyle: paragraph], range: NSRange(location: 0, length: value.length))
-        for span in links.spans(in: clean) {
-            if let target = links.targets.first(where: { $0.name == span.name }) { value.addAttribute(.link, value: target.url, range: span.range) }
-        }
-        // Names read as text; a quiet dotted underline says they can be opened (AHA-PLAN §5).
-        view.linkTextAttributes = [.foregroundColor: UIColor(red: 0.95, green: 0.94, blue: 0.91, alpha: 1),
-                                   .underlineStyle: NSUnderlineStyle([.single, .patternDot]).rawValue,
-                                   .underlineColor: UIColor(red: 0.86, green: 0.80, blue: 0.65, alpha: 0.75)]
+        context.coordinator.quotes = quotes; context.coordinator.open = open; context.coordinator.lede = lede
+        var seen = Set<String>()
+        let value = Self.attributed(text, links: links, size: size, quotes: Array(quotes.enumerated()), open: open, lede: lede, seen: &seen)
+        view.linkTextAttributes = [:]
         if view.attributedText != value { view.attributedText = value }
+        view.accessibilityHint = quotes.isEmpty ? nil : "引号里的话可以点开看原文"
+    }
+    /// One paragraph as it reads on the page. `quotes` carry the index their link opens; `seen` holds
+    /// the names already underlined earlier in the story — each name is marked once, where it first
+    /// appears (12-02: one name dotted six times in a paragraph read as noise).
+    static func attributed(_ text: String, links: StoryTextLinks, size: CGFloat, quotes: [(offset: Int, element: StoryQuote)],
+                           open: Set<String>, lede: Bool, paragraphSpacing: CGFloat = 0, seen: inout Set<String>) -> NSMutableAttributedString {
+        let clean = StoryTextPresentation.clean(text), value = NSMutableAttributedString(string: clean)
+        let type = StoryType(bodySize: size, lede: lede)
+        let paragraph = NSMutableParagraphStyle(); paragraph.minimumLineHeight = type.lineHeight; paragraph.maximumLineHeight = type.lineHeight
+        paragraph.lineBreakStrategy = []; paragraph.lineBreakMode = .byWordWrapping; paragraph.paragraphSpacing = paragraphSpacing
+        value.addAttributes([.font: type.font,
+                             .foregroundColor: type.color, .paragraphStyle: paragraph],
+                            range: NSRange(location: 0, length: value.length))
+        // Names read as text; a quiet dotted underline says they can be opened (AHA-PLAN §5). Styled
+        // per range so a quote link can look different from a name link.
+        let nameStyle: [NSAttributedString.Key: Any] = [.foregroundColor: UIColor(red: 0.95, green: 0.94, blue: 0.91, alpha: 1),
+                                                        .underlineStyle: NSUnderlineStyle([.single, .patternDot]).rawValue,
+                                                        .underlineColor: UIColor(red: 0.86, green: 0.80, blue: 0.65, alpha: 0.75)]
+        for span in links.spans(in: clean) where seen.insert(span.name).inserted {
+            if let target = links.targets.first(where: { $0.name == span.name }) {
+                value.addAttribute(.link, value: target.url, range: span.range); value.addAttributes(nameStyle, range: span.range)
+            }
+        }
+        let ns = clean as NSString
+        for (index, quote) in quotes {
+            let range = ns.range(of: StoryTextPresentation.clean(quote.translation))
+            guard range.location != NSNotFound, let url = URL(string: StoryQuoteStyle.scheme + "://\(index)") else { continue }
+            value.addAttribute(.link, value: url, range: range)
+            // 0.5.50 (anson 12-01: 「不要小标签，只保留金色点线就行」): the brass dotted line alone says
+            // the words open their original.
+            value.addAttributes([.foregroundColor: UIColor(red: 0.96, green: 0.95, blue: 0.92, alpha: 1),
+                                 .underlineStyle: NSUnderlineStyle([.single, .patternDot]).rawValue,
+                                 .underlineColor: StoryQuoteStyle.brassUI.withAlphaComponent(0.85)], range: range)
+            if open.contains(quote.translation) {
+                value.addAttribute(.backgroundColor, value: StoryQuoteStyle.brassUI.withAlphaComponent(0.16), range: range)
+            }
+            for mark in [range.location - 1, range.location + range.length] where mark >= 0 && mark < ns.length {
+                if "“”「」『』\"".contains(ns.substring(with: NSRange(location: mark, length: 1))) {
+                    value.addAttribute(.foregroundColor, value: StoryQuoteStyle.brassUI, range: NSRange(location: mark, length: 1))
+                }
+            }
+        }
+        return value
     }
     func sizeThatFits(_ proposal: ProposedViewSize, uiView: UITextView, context: Context) -> CGSize? {
         guard let width = proposal.width else { return nil }
@@ -369,18 +428,36 @@ struct PullOutLinkedText: UIViewRepresentable {
         var text: String?
         var targets: [StoryTextLinks.Target] = []
         var size: CGFloat = 0
+        var quotes: [StoryQuote] = []
+        var open: Set<String> = []
+        var lede = false
         init(_ parent: PullOutLinkedText) { self.parent = parent }
         func textView(_ textView: UITextView, shouldInteractWith URL: URL, in characterRange: NSRange, interaction: UITextItemInteraction) -> Bool {
-            if let target = parent.links.target(for: URL) { parent.onName(target) }
-            return false
+            open(URL); return false
+        }
+        private func open(_ url: URL) {
+            if url.scheme == StoryQuoteStyle.scheme, let index = Int(url.host ?? ""), parent.quotes.indices.contains(index) {
+                parent.onQuote?(parent.quotes[index]); return
+            }
+            if let target = parent.links.target(for: url) { parent.onName(target) }
+        }
+        /// A tap on a quote opens its original; a long press is left to text selection, so a quoted line
+        /// can be selected and shared like any other (0.5.49, anson 12-01: 「这里反而又不能分享金句了」).
+        func textView(_ textView: UITextView, primaryActionFor textItem: UITextItem, defaultAction: UIAction) -> UIAction? {
+            guard case .link(let url) = textItem.content else { return defaultAction }
+            return UIAction { [weak self] _ in self?.open(url) }
+        }
+        func textView(_ textView: UITextView, menuConfigurationFor textItem: UITextItem, defaultMenu: UIMenu) -> UITextItem.MenuConfiguration? {
+            if case .link(let url) = textItem.content, url.scheme == StoryQuoteStyle.scheme { return nil }
+            return .init(menu: defaultMenu)
         }
         func textViewDidChangeSelection(_ textView: UITextView) { (textView as? StorySelectionTextView)?.selectionChanged() }
     }
 }
 
 /// Suppress the system's plain-text share action; the native menu uses our card action.
-private final class StorySelectionTextView: UITextView, @preconcurrency UIEditMenuInteractionDelegate, @preconcurrency UIGestureRecognizerDelegate {
-    var onShare: ((String) -> Void)?
+final class StorySelectionTextView: UITextView, @preconcurrency UIEditMenuInteractionDelegate, @preconcurrency UIGestureRecognizerDelegate {
+    var onShare: ((StoryShareSelection) -> Void)?
     private lazy var sharingMenu = UIEditMenuInteraction(delegate: self)
     private var selectionTask: Task<Void, Never>?
     private var installedMenu = false
@@ -392,10 +469,119 @@ private final class StorySelectionTextView: UITextView, @preconcurrency UIEditMe
         press.minimumPressDuration = 0.45; press.cancelsTouchesInView = false; press.delegate = self
         addGestureRecognizer(press)
     }
+    /// The standfirst: a long press takes the whole paragraph.
+    var selectsWholeText = false
+    /// Ranges a long press takes whole when the story is one text (the standfirst).
+    var wholeRanges: [NSRange] = []
+    /// An opened original set under its paragraph, drawn as a block behind the text: a brass rule and
+    /// a faint wash for words, a paper card for a lyric.
+    struct Block: Equatable {
+        let range: NSRange
+        let originalLength: Int
+        let lyric: Bool
+    }
+
+    /// Freeze the same UTF-16 ranges that TextKit drew. Even a selection starting inside
+    /// a quote, or ending halfway through its credit, keeps exactly those words.
+    static func shareSelection(in value: NSAttributedString, range: NSRange, glosses: [Block]) -> StoryShareSelection? {
+        guard let text = StoryShareSnapshot.excerpt(in: value.string, range: range) else { return nil }
+        let plain = value.string as NSString
+        var pieces: [StoryShareBlock] = []
+        func appendProse(from start: Int, to end: Int) {
+            guard end > start else { return }
+            let overlap = NSIntersectionRange(range, NSRange(location: start, length: end - start))
+            guard overlap.length > 0 else { return }
+            let selected = NSMutableAttributedString(attributedString: value.attributedSubstring(from: overlap))
+            selected.mutableString.replaceOccurrences(of: "\u{FFFC}", with: "", options: [], range: NSRange(location: 0, length: selected.length))
+            let lineText = selected.string as NSString
+            var cursor = 0
+            while cursor < selected.length {
+                var lineEnd = 0, contentsEnd = 0
+                lineText.getParagraphStart(nil, end: &lineEnd, contentsEnd: &contentsEnd, for: NSRange(location: cursor, length: 0))
+                let line = NSRange(location: cursor, length: contentsEnd - cursor)
+                if line.length > 0 {
+                    var highlights: [NSRange] = []
+                    selected.enumerateAttribute(.link, in: line) { value, span, _ in
+                        guard (value as? URL)?.scheme == StoryQuoteStyle.scheme else { return }
+                        highlights.append(NSRange(location: span.location - cursor, length: span.length))
+                    }
+                    pieces.append(.prose(lineText.substring(with: line), quotedRanges: highlights))
+                }
+                cursor = lineEnd
+            }
+        }
+        var cursor = 0
+        for gloss in glosses {
+            appendProse(from: cursor, to: gloss.range.location)
+            let overlap = NSIntersectionRange(range, gloss.range)
+            if overlap.length > 0 {
+                let original = NSRange(location: gloss.range.location, length: gloss.originalLength)
+                let body = plain.substring(with: NSIntersectionRange(overlap, original))
+                let creditStart = min(NSMaxRange(original) + 1, NSMaxRange(gloss.range))
+                let creditRange = NSRange(location: creditStart, length: NSMaxRange(gloss.range) - creditStart)
+                let credit = plain.substring(with: NSIntersectionRange(overlap, creditRange))
+                let tail = credit.isEmpty ? nil : credit
+                if !body.isEmpty || tail != nil {
+                    pieces.append(.quote(text: body, translation: gloss.lyric ? tail : nil,
+                                         attribution: gloss.lyric ? nil : tail, isLyric: gloss.lyric))
+                }
+            }
+            cursor = NSMaxRange(gloss.range)
+        }
+        appendProse(from: cursor, to: value.length)
+        return StoryShareSelection(text: text, blocks: pieces)
+    }
+    var blocks: [Block] = [] { didSet { if blocks != oldValue { setNeedsLayout() } } }
+    private var blockLayers: [CALayer] = []
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        blockLayers.forEach { $0.removeFromSuperlayer() }; blockLayers = []
+        for block in blocks {
+            guard NSMaxRange(block.range) <= textStorage.length,
+                  let start = position(from: beginningOfDocument, offset: block.range.location),
+                  let end = position(from: start, offset: block.range.length),
+                  let range = textRange(from: start, to: end) else { continue }
+            let rects = selectionRects(for: range).map(\.rect).filter { $0.width > 0.5 && $0.height > 0.5 }
+            guard var box = rects.first else { continue }
+            for rect in rects.dropFirst() { box = box.union(rect) }
+            box = CGRect(x: 0, y: box.minY - 9, width: bounds.width, height: box.height + 18)
+            let card = CALayer(); card.frame = box
+            if block.lyric {
+                card.backgroundColor = UIColor(red: 0.93, green: 0.88, blue: 0.78, alpha: 1).cgColor; card.cornerRadius = 12
+            } else {
+                card.backgroundColor = StoryQuoteStyle.brassUI.withAlphaComponent(0.07).cgColor
+                card.cornerRadius = 8; card.maskedCorners = [.layerMaxXMinYCorner, .layerMaxXMaxYCorner]
+                let rule = CALayer(); rule.frame = CGRect(x: 0, y: 0, width: 2, height: box.height)
+                rule.backgroundColor = StoryQuoteStyle.brassUI.cgColor; card.addSublayer(rule)
+            }
+            layer.insertSublayer(card, at: 0); blockLayers.append(card)
+        }
+    }
     @objc private func selectionPress(_ press: UILongPressGestureRecognizer) {
         pressing = press.state == .began || press.state == .changed
+        // A long press on a quote (a link that opens its original) selects the whole quoted line, so it
+        // can be copied or shared like any other text (0.5.49: 「这里反而又不能分享金句了」). 0.5.50: in the
+        // standfirst it takes the paragraph, elsewhere the sentence under the finger — what one shares.
+        if press.state == .began, let position = closestPosition(to: press.location(in: self)) {
+            let offset = self.offset(from: beginningOfDocument, to: position)
+            var range = NSRange(location: 0, length: 0)
+            if offset < textStorage.length, let url = textStorage.attribute(.link, at: offset, effectiveRange: &range) as? URL,
+               url.scheme == StoryQuoteStyle.scheme {
+                wanted = range
+            } else if selectsWholeText {
+                wanted = NSRange(location: 0, length: textStorage.length)
+            } else if let whole = wholeRanges.first(where: { NSLocationInRange(offset, $0) }) {
+                wanted = whole
+            } else {
+                wanted = StorySentence.range(around: offset, in: textStorage.string)
+            }
+            if let wanted { selectedRange = wanted }
+        }
         if press.state == .ended || press.state == .cancelled { selectionChanged() }
     }
+    /// What a long press means to take. UIKit's own word selection lands after the press began, so it is
+    /// applied again once the gestures have settled, just before the menu shows.
+    private var wanted: NSRange?
     func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer) -> Bool { true }
     func selectionChanged() {
         selectionTask?.cancel()
@@ -409,14 +595,15 @@ private final class StorySelectionTextView: UITextView, @preconcurrency UIEditMe
                 guard !Task.isCancelled else { return }
             }
             try? await Task.sleep(for: .milliseconds(180))
+            if let self, let wanted = self.wanted, NSMaxRange(wanted) <= self.textStorage.length { self.wanted = nil; self.selectedRange = wanted }
             guard !Task.isCancelled, let self, self.window != nil, self.selectedRange.length > 0, let range = self.selectedTextRange else { return }
             let target = self.firstRect(for: range)
             self.sharingMenu.presentEditMenu(with: .init(identifier: "story-selection" as NSString, sourcePoint: CGPoint(x: target.midX, y: target.minY)))
         }
     }
     func editMenuInteraction(_ interaction: UIEditMenuInteraction, menuFor configuration: UIEditMenuConfiguration, suggestedActions: [UIMenuElement]) -> UIMenu? {
-        guard let excerpt = StoryShareSnapshot.excerpt(in: text ?? "", range: selectedRange), let onShare else { return nil }
-        let copy = UIAction(title: "复制", image: UIImage(systemName: "doc.on.doc")) { _ in UIPasteboard.general.string = excerpt }
+        guard let excerpt = Self.shareSelection(in: attributedText, range: selectedRange, glosses: blocks), let onShare else { return nil }
+        let copy = UIAction(title: "复制", image: UIImage(systemName: "doc.on.doc")) { _ in UIPasteboard.general.string = excerpt.text }
         let select = UIAction(title: "全选") { [weak self] _ in self?.selectAll(nil) }
         let share = UIAction(title: "分享", image: UIImage(systemName: "square.and.arrow.up")) { [weak self] _ in self?.sharingMenu.dismissMenu(); onShare(excerpt) }
         return UIMenu(children: selectedRange.length == (text ?? "").utf16.count ? [copy, share] : [copy, select, share])
@@ -429,12 +616,50 @@ private final class StorySelectionTextView: UITextView, @preconcurrency UIEditMe
         if onShare != nil { return false }
         return super.canPerformAction(action, withSender: sender)
     }
-    override func didMoveToWindow() { super.didMoveToWindow(); if window == nil { selectionTask?.cancel(); sharingMenu.dismissMenu() } }
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        if window == nil { selectionTask?.cancel(); sharingMenu.dismissMenu() }
+        #if DEBUG
+        // Review only: a selection from the second paragraph into the third, as a reader would drag it,
+        // to show that one text now holds the whole story (0.5.53).
+        if window != nil, accessibilityIdentifier == "story-full-body", ProcessInfo.processInfo.arguments.contains("--ui-select-across") {
+            Task { @MainActor [weak self] in
+                try? await Task.sleep(for: .seconds(1.5))
+                guard let self else { return }
+                let text = self.textStorage.string as NSString
+                let second = text.range(of: "\n").location
+                guard second != NSNotFound else { return }
+                let start = second + 1 + 6, end = min(text.length, Int(Double(text.length) * 0.8))
+                guard end > start else { return }
+                self.becomeFirstResponder()
+                self.selectedRange = NSRange(location: start, length: end - start)
+                self.selectionChanged()
+            }
+        }
+        #endif
+    }
     private var hasActiveSelectionGesture: Bool {
         func active(_ view: UIView) -> Bool {
             if (view.gestureRecognizers ?? []).contains(where: { $0.state == .began || $0.state == .changed }) { return true }
             return view.subviews.contains(where: active)
         }
         return active(self)
+    }
+}
+
+/// The sentence a finger rests on: from after the previous 。！？ to its own, with a closing quote mark.
+enum StorySentence {
+    static func range(around offset: Int, in text: String) -> NSRange? {
+        let ns = text as NSString, ends = CharacterSet(charactersIn: "。！？!?\n")
+        guard ns.length > 0 else { return nil }
+        let at = min(max(0, offset), ns.length - 1)
+        var start = at
+        while start > 0, let scalar = UnicodeScalar(ns.character(at: start - 1)), !ends.contains(scalar) { start -= 1 }
+        var end = at
+        while end < ns.length, let scalar = UnicodeScalar(ns.character(at: end)), !ends.contains(scalar) { end += 1 }
+        if end < ns.length { end += 1 }
+        while end < ns.length, "”」』\"".contains(ns.substring(with: NSRange(location: end, length: 1))) { end += 1 }
+        while start < end, ns.substring(with: NSRange(location: start, length: 1)).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { start += 1 }
+        return end > start ? NSRange(location: start, length: end - start) : nil
     }
 }

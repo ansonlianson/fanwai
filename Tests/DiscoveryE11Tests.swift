@@ -131,7 +131,7 @@ import UIKit
         }
     }
 
-    /// ISLAND A (2026-11-16): the system island says what is looked for and the step really taken.
+    /// ISLAND A (2026-11-16) → R3 (2026-12-01): the island says the step really taken.
     func testSystemIslandWordsFollowRealSteps() {
         let jobs = DiscoveryJobs(directory: nil)
         let subject = LeadSubject(id: "island", kind: .song, title: "夏枯れ", creator: "", album: "")
@@ -141,14 +141,15 @@ import UIKit
         jobs.event(.sent, id: "island")
         XCTAssertEqual(DiscoveryBackground.running(jobs.values["island"]!).subtitle, "在找资料")
         jobs.event(.search("夏枯れ 主題歌"), id: "island"); jobs.event(.search("夏枯れ 映画"), id: "island")
+        XCTAssertEqual(DiscoveryBackground.running(jobs.values["island"]!).subtitle, "搜了 2 次")
         jobs.event(.read(URL(string: "https://natalie.mu/music/news/1")!), id: "island")
-        XCTAssertEqual(DiscoveryBackground.running(jobs.values["island"]!).subtitle, "搜了 2 次 · 读到第 1 页")
+        XCTAssertEqual(DiscoveryBackground.running(jobs.values["island"]!).subtitle, "读到第 1 页 · natalie")
+        XCTAssertEqual(DiscoveryIsland.turns(jobs.values["island"]!), 3, "two searches and a page")
         jobs.event(.received(5), id: "island")
-        XCTAssertEqual(DiscoveryBackground.running(jobs.values["island"]!).subtitle, "找到 5 个名字，逐个核对")
+        XCTAssertEqual(DiscoveryBackground.running(jobs.values["island"]!).subtitle, "找到 5 个名字")
         jobs.event(.checking("电影 A", 2, 5), id: "island")
-        XCTAssertEqual(DiscoveryBackground.running(jobs.values["island"]!).subtitle, "核对 电影 A（2/5）")
-        XCTAssertEqual(DiscoveryBackground.done("夏枯れ", leads: 5, story: true).subtitle, "5 件关联 · 有幕后故事")
-        XCTAssertEqual(DiscoveryBackground.done("夏枯れ", leads: 0, story: false).subtitle, "这次没找到有出处的关联")
+        XCTAssertEqual(DiscoveryBackground.running(jobs.values["island"]!).subtitle, "核对 5 个名字 · 第 2 个")
+        XCTAssertEqual(DiscoveryBackground.done("夏枯れ", leads: 5, story: true).subtitle, "打开番外查看")
         XCTAssertEqual(DiscoveryBackground.short("一二三四五六七八九十十一十二"), "一二三四五六七八九十十…")
     }
 

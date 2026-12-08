@@ -14,7 +14,7 @@ import UIKit
             XCTAssertEqual(taps, statuses.count - 1)
             var saving = job; saving.units = 19; saving.phase = .saving
             background.update(saving)
-            XCTAssertEqual(background.lastSubmission, "foreground-running", "Progress must not open a system Live Activity")
+            XCTAssertEqual(background.lastSubmission, "foreground-running", "Progress updates do not submit again")
             background.finish(job.subjectID, title: job.title, summary: "", success: true)
             background.finish(job.subjectID, title: job.title, summary: "", success: true)
             XCTAssertEqual(taps, statuses.count, "A repeated completion must not vibrate twice")
@@ -22,7 +22,7 @@ import UIKit
         XCTAssertEqual(taps, 2)
         XCTAssertEqual(statuses, ["foreground-running", "foreground-running"])
         background.prepareForBackground()
-        XCTAssertEqual(background.lastSubmission, "foreground-running", "Leaving after completion must not create a native task")
+        XCTAssertEqual(background.lastSubmission, "foreground-running", "Leaving after completion asks for nothing new")
     }
 
     func testFailedOrInterruptedSearchDoesNotPlaySuccessFeedback() {
@@ -53,7 +53,9 @@ import UIKit
         XCTAssertEqual(taps, 0, "Returning to the app must not replay a completed search")
         XCTAssertEqual(background.lastSubmission, "foreground-running")
     }
-    func testLeavingForegroundSubmitsNativeContinuation() async throws {
+    /// R3 (0.5.48): leaving mid-lookup keeps the work on ordinary background time and says so; no
+    /// system continued-processing request (it would add a second island beside 番外's own).
+    func testLeavingMidLookupKeepsRunningOnBackgroundTime() async throws {
         var state: UIApplication.State = .active
         var taps = 0
         var statuses: [String] = []
@@ -63,14 +65,10 @@ import UIKit
         XCTAssertEqual(statuses, ["foreground-running"])
         state = .inactive
         NotificationCenter.default.post(name: UIApplication.willResignActiveNotification, object: nil)
-        for _ in 0..<200 where background.lastSubmission == "foreground-running" {
-            try await Task.sleep(for: .milliseconds(10))
-        }
-        XCTAssertNotEqual(background.lastSubmission, "foreground-running", "Must submit before entering background")
-        XCTAssertTrue(statuses.contains { $0 == "submitted" || $0 == "native-running" || $0.hasPrefix("grace-") })
-        print("U29 native handoff: \(background.lastSubmission); statuses: \(statuses)")
+        XCTAssertEqual(background.lastSubmission, "background-grace")
+        XCTAssertEqual(statuses, ["foreground-running", "background-grace"])
         background.finish(job.subjectID, title: job.title, summary: "", success: true)
-        XCTAssertEqual(taps, 0, "No extra app haptic accompanies the system task")
+        XCTAssertEqual(taps, 0, "left 番外 during the lookup: the island, not a haptic, tells the end")
     }
 
 }

@@ -1,0 +1,15 @@
+番外 (Fanwai / Pianwai)
+Copyright 2026 anson
+
+This product is licensed under the Apache License, Version 2.0 (see LICENSE).
+
+本仓库的源代码按 Apache License 2.0 授权，见 LICENSE。
+
+「番外」/ Fanwai 这个名字和 App 图标不在许可范围内（Apache License 2.0 第 6 条）。
+基于本仓库发布自己的 App 或服务时，请换一个名字和图标，不要让人误以为是官方的番外。
+The name 番外 / Fanwai and the app icon are not licensed (Apache License 2.0, section 6).
+If you publish an app or service built from this code, use a different name and icon.
+
+内置示例里的专辑封面、电影海报和人物照片在本仓库中已换成占位图，版权归各自权利人。
+Album covers, film posters and portraits used by the bundled samples are replaced with
+placeholders in this repository; they belong to their respective owners.

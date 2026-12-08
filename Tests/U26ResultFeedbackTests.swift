@@ -101,6 +101,59 @@ import XCTest
         XCTAssertEqual(ResultFeedbackPrivacy.url("file:///private/secret"), "")
     }
 
+    func testBareInstallationCredentialsAreRemovedFromFeedbackAndLinks() {
+        let current = "fwt_" + String(repeating: "ab", count: 32)
+        let legacy = "fwt_" + String(repeating: "cd", count: 24)
+        XCTAssertEqual(ResultFeedbackPrivacy.text("查歌时" + current + "，另一次是" + legacy, limit: 500),
+                       "查歌时[已隐去]，另一次是[已隐去]")
+        XCTAssertEqual(ResultFeedbackPrivacy.url("https://example.org/song/" + legacy), "")
+        XCTAssertEqual(ResultFeedbackPrivacy.url("https://" + current + ".example.org/art"), "")
+        XCTAssertEqual(ResultFeedbackPrivacy.url("https://example.org/song?id=42&v=" + current),
+                       "https://example.org/song?id=42")
+        // 0.5.68: an attested session and a developer pass are hidden the same way.
+        let session = "fws_" + String(repeating: "12", count: 32), developer = "fwd_" + String(repeating: "34", count: 32)
+        XCTAssertEqual(ResultFeedbackPrivacy.text("会话" + session + "，开发" + developer, limit: 500), "会话[已隐去]，开发[已隐去]")
+        XCTAssertEqual(ResultFeedbackPrivacy.url("https://example.org/song/" + session), "")
+    }
+
+    func testPendingFeedbackFromAnOlderBuildIsCleanedBeforeRetry() async throws {
+        let (snapshot, _, _) = try fixture()
+        let draft = ResultFeedbackDraft(snapshot: snapshot)
+        let dir = try directory()
+        let queued = ResultFeedbackOutbox(directory: dir) { _ in throw URLError(.notConnectedToInternet) }
+        _ = try await queued.submit(draft, reasons: [.loading], note: "old-note")
+        let file = dir.appendingPathComponent("outbox.json")
+        let olderCredential = "fwt_" + String(repeating: "ef", count: 24)
+        let previous = try String(contentsOf: file, encoding: .utf8)
+        XCTAssertTrue(previous.contains("old-note"))
+        try previous.replacingOccurrences(of: "old-note", with: olderCredential).write(to: file, atomically: true, encoding: .utf8)
+        let upgraded = ResultFeedbackOutbox(directory: dir) { submission in
+            XCTAssertEqual(submission.note, "[已隐去]")
+            return .init(id: submission.id, received: true)
+        }
+        XCTAssertEqual(upgraded.installationID, queued.installationID)
+        XCTAssertEqual(upgraded.pendingCount, 1)
+        XCTAssertFalse(try String(contentsOf: file, encoding: .utf8).contains(olderCredential))
+        await upgraded.flush()
+        XCTAssertEqual(upgraded.pendingCount, 0)
+    }
+
+    func testSystemDiagnosticCleansAnInstallationCredentialBeforeTruncation() throws {
+        let suite = "FeedbackLog-" + UUID().uuidString
+        let isolated = try XCTUnwrap(UserDefaults(suiteName: suite))
+        let previous = SystemEntryLog.defaults
+        SystemEntryLog.defaults = isolated
+        defer {
+            SystemEntryLog.defaults = previous
+            isolated.removePersistentDomain(forName: suite)
+        }
+        let token = "fwt_" + String(repeating: "ab", count: 32)
+        SystemEntryLog.note(String(repeating: "点", count: 80) + token)
+        let stored = try XCTUnwrap(isolated.stringArray(forKey: "system.entry.log.v1")?.last)
+        XCTAssertTrue(stored.hasSuffix("[已隐去]"))
+        XCTAssertFalse(stored.contains("fwt_"))
+    }
+
     func testSuggestedReasonUsesFrozenStateAndNeverChangesPayloadSchema() throws {
         var (snapshot, _, _) = try fixture()
         XCTAssertEqual(ResultFeedbackDraft(snapshot: snapshot).suggestedReason, .loading)

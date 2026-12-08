@@ -7,10 +7,11 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
-func TestManagementLoginQuotaAndLiveUsage(t *testing.T) {
+func TestManagementLoginInstallationsAndWaitlist(t *testing.T) {
 	t.Setenv("FANWAI_ADMIN_PASSWORD_HASH", hashToken("management-test-password"))
 	h := setup(t)
 	web := httptest.NewServer(h.relay.routes())
@@ -32,7 +33,7 @@ func TestManagementLoginQuotaAndLiveUsage(t *testing.T) {
 		return resp.StatusCode, raw, resp.Cookies()
 	}
 	origin := "https://" + web.Listener.Addr().String()
-	if status, _, _ := call("list", map[string]any{}, nil, origin); status != 401 {
+	if status, _, _ := call("installations", map[string]any{}, nil, origin); status != 401 {
 		t.Fatal("unauthenticated list", status)
 	}
 	if status, _, _ := call("login", map[string]string{"password": "bad"}, nil, origin); status != 401 {
@@ -46,77 +47,78 @@ func TestManagementLoginQuotaAndLiveUsage(t *testing.T) {
 	if !cookie.Secure || !cookie.HttpOnly || cookie.SameSite != http.SameSiteStrictMode {
 		t.Fatal("unsafe cookie")
 	}
-	if status, _, _ := call("new", map[string]any{"label": "forged", "count": 1, "total": 1}, cookie, "https://other.example"); status != 403 {
+	// 体验码 management is gone.
+	for _, action := range []string{"new", "grant", "list", "stats"} {
+		if status, _, _ := call(action, map[string]any{}, cookie, origin); status != 404 {
+			t.Fatal("removed action still answers", action, status)
+		}
+	}
+	token := "fwt_" + strings.Repeat("7", 64)
+	id := h.open(token)
+	if status, _, _ := call("installation-update", map[string]any{"id": id, "exempt": true}, cookie, "https://other.example"); status != 403 {
 		t.Fatal("cross-origin write", status)
 	}
-	status, raw, _ := call("new", map[string]any{"label": "朋友", "count": 1, "total": 2}, cookie, origin)
-	var made []Pass
-	_ = json.Unmarshal(raw, &made)
-	if status != 200 || len(made) != 1 {
-		t.Fatalf("new: %d %s", status, raw)
+	if status, raw, _ := call("installation-update", map[string]any{"id": id, "exempt": true, "note": "anson 的手机"}, cookie, origin); status != 200 || !strings.Contains(string(raw), `"exempt":true`) {
+		t.Fatalf("exempt toggle %d %s", status, raw)
 	}
-	code := made[0].Code
-	// An app lookup updates the same state the browser reads, with no paid request.
-	_, out, _ := h.post(h.api, "/v1/trial/redeem", "", nil, map[string]any{"code": code})
-	token := out["token"].(string)
-	h.post(h.api, "/ds/chat/completions", token, song("management-song", "r1"), map[string]any{"messages": []any{}})
-	status, raw, _ = call("list", map[string]any{}, cookie, origin)
-	var list []Pass
-	_ = json.Unmarshal(raw, &list)
-	if status != 200 || len(list) != 1 || list[0].Used != 1 {
-		t.Fatalf("live usage %d %s", status, raw)
-	}
-	status, raw, _ = call("grant", map[string]any{"code": code, "label": "阿明", "remaining": 25}, cookie, origin)
-	var updated Pass
-	_ = json.Unmarshal(raw, &updated)
-	if status != 200 || updated.Used != 1 || updated.Total != 26 || updated.Label != "阿明" || updated.CostCNY <= 0 {
-		t.Fatalf("quota/history %d %s", status, raw)
+	if status, _, _ := call("installation-update", map[string]any{"id": id, "exempt": "yes"}, cookie, origin); status != 400 {
+		t.Fatal("non-boolean exempt accepted", status)
 	}
 	// Accepted changes must survive an immediate reload, not just a later timer.
 	reloaded := newRelay(filepath.Join(h.relay.dataDir, "config.json"), h.relay.dataDir, realKey, h.fake.server.URL)
-	if p := reloaded.state.Passes[code]; p == nil || p.Total != 26 || p.Used != 1 {
-		t.Fatal("change not persisted")
+	if p := reloaded.state.Passes[id]; p == nil || !p.Exempt || p.Note != "anson 的手机" {
+		t.Fatal("exemption not persisted")
 	}
-	for _, v := range []any{-1, 1.5, "100"} {
-		if status, _, _ := call("grant", map[string]any{"code": code, "remaining": v}, cookie, origin); status != 400 {
-			t.Fatal("bad quota accepted", v, status)
+	status, raw, _ := call("installations", map[string]any{}, cookie, origin)
+	var list []map[string]any
+	if json.Unmarshal(raw, &list) != nil || status != 200 || len(list) != 1 || list[0]["kind"] != "legacy" || list[0]["exempt"] != true {
+		t.Fatalf("installations %d %s", status, raw)
+	}
+	// Only the per-device cap, the switch and the TestFlight link are set from the browser.
+	if status, _, _ := call("config", map[string]any{"monthlyCostCNY": 100}, cookie, origin); status != 400 {
+		t.Fatal("monthly budget still settable", status)
+	}
+	if status, _, _ := call("config", map[string]any{"testflightURL": "http://testflight.apple.com/join/x"}, cookie, origin); status != 400 {
+		t.Fatal("non-https link accepted", status)
+	}
+	call("config", map[string]any{"dailyCostCNY": 10, "testflightURL": "https://testflight.apple.com/join/AbCd1234"}, cookie, origin)
+	if cfg := h.relay.cfg.get(); cfg.DailyCostCNY != 10 || cfg.TestflightURL != "https://testflight.apple.com/join/AbCd1234" {
+		t.Fatal("config not saved", cfg.DailyCostCNY, cfg.TestflightURL)
+	}
+	status, raw, _ = call("budget", map[string]any{}, cookie, origin)
+	var budget map[string]any
+	if json.Unmarshal(raw, &budget) != nil || status != 200 || budget["balanceCNY"] != 123.45 || budget["balanceCheckedAt"] == nil {
+		t.Fatalf("budget %d %s", status, raw)
+	}
+	// 申请: list newest first, approve, and the decision is kept.
+	for _, email := range []string{"first@example.com", "second@example.com"} {
+		if status, out, _ := h.post(h.api, "/v1/waitlist", "", map[string]string{"Content-Type": "application/json"},
+			map[string]any{"name": "听众", "email": email, "platform": "apple"}); status != 200 {
+			t.Fatalf("waitlist %d %v", status, out)
 		}
 	}
-	call("grant", map[string]any{"code": code, "disabled": true}, cookie, origin)
-	if status, _, _ := h.post(h.api, "/ds/chat/completions", token, song("other", "r1"), map[string]any{"messages": []any{}}); status != 403 {
-		t.Fatal("disabled code", status)
+	status, raw, _ = call("waitlist", map[string]any{}, cookie, origin)
+	var wl struct {
+		Entries       []WaitlistEntry `json:"entries"`
+		TestflightURL string          `json:"testflightURL"`
 	}
-	call("grant", map[string]any{"code": code, "disabled": false, "remaining": 0}, cookie, origin)
-	if status, _, _ := h.post(h.api, "/ds/chat/completions", token, song("other", "r1"), map[string]any{"messages": []any{}}); status != 402 {
-		t.Fatal("zero quota", status)
+	if json.Unmarshal(raw, &wl) != nil || status != 200 || len(wl.Entries) != 2 || wl.Entries[0].Email != "second@example.com" || wl.TestflightURL == "" {
+		t.Fatalf("waitlist list %d %s", status, raw)
 	}
-	call("config", map[string]any{"dailySongs": 200, "dailyCostCNY": 20}, cookie, origin)
-	if cfg := h.relay.cfg.get(); cfg.DailySongs != 200 || cfg.DailyCostCNY != 20 {
-		t.Fatal("daily config not saved")
+	if status, raw, _ := call("waitlist-update", map[string]any{"id": wl.Entries[1].ID, "status": "approved"}, cookie, origin); status != 200 || !strings.Contains(string(raw), `"approved"`) {
+		t.Fatalf("approve %d %s", status, raw)
 	}
-	// Bulk creation uses the same authenticated, durable state as single creation.
-	status, raw, _ = call("new", map[string]any{"label": "首批体验", "count": 3, "total": 10}, cookie, origin)
-	var batch []Pass
-	if json.Unmarshal(raw, &batch) != nil || status != 200 || len(batch) != 3 {
-		t.Fatalf("batch: status=%d", status)
+	if status, _, _ := call("waitlist-update", map[string]any{"id": wl.Entries[1].ID, "status": "maybe"}, cookie, origin); status != 400 {
+		t.Fatal("unknown status accepted", status)
 	}
-	reloaded = newRelay(filepath.Join(h.relay.dataDir, "config.json"), h.relay.dataDir, realKey, h.fake.server.URL)
-	seen := map[string]bool{}
-	for i, p := range batch {
-		wantLabel := []string{"首批体验-01", "首批体验-02", "首批体验-03"}[i]
-		if p.Label != wantLabel || p.Total != 10 || p.Used != 0 || seen[p.Code] || reloaded.state.Passes[p.Code] == nil {
-			t.Fatal("batch numbering, quota, uniqueness or persistence")
-		}
-		seen[p.Code] = true
+	if status, _, _ := call("waitlist-update", map[string]any{"id": "WL-NOPE", "status": "declined"}, cookie, origin); status != 404 {
+		t.Fatal("unknown entry", status)
 	}
-	if p := reloaded.state.Passes[code]; p == nil || p.Label != "阿明" || p.Used != updated.Used || p.CostCNY != updated.CostCNY {
-		t.Fatal("batch changed prior usage")
-	}
-	if status, _, _ := call("new", map[string]any{"label": "超量", "count": 101, "total": 10}, cookie, origin); status != 400 {
-		t.Fatal("batch limit", status)
+	if s := newWaitlistStore(h.relay.dataDir); len(s.entries) != 2 || s.entries[0].Status != "approved" || s.entries[0].DecidedAt == nil {
+		t.Fatal("decision not on disk")
 	}
 	call("logout", map[string]any{}, cookie, origin)
-	if status, _, _ := call("list", map[string]any{}, cookie, origin); status != 401 {
+	if status, _, _ := call("installations", map[string]any{}, cookie, origin); status != 401 {
 		t.Fatal("logout retained session", status)
 	}
 }
@@ -124,7 +126,7 @@ func TestManagementLoginQuotaAndLiveUsage(t *testing.T) {
 func TestPublicAdminEndpointsStayClosed(t *testing.T) {
 	t.Setenv("FANWAI_ADMIN_PASSWORD_HASH", hashToken("test-password"))
 	h := setup(t)
-	for _, path := range []string{"/admin/list", "/admin/new", "/manage/api/list"} {
+	for _, path := range []string{"/admin/installations", "/admin/devpass", "/admin/waitlist", "/manage/api/installations"} {
 		res, err := http.Get(h.api.URL + path)
 		if err != nil {
 			t.Fatal(err)
@@ -134,7 +136,15 @@ func TestPublicAdminEndpointsStayClosed(t *testing.T) {
 			t.Fatal("public endpoint", path)
 		}
 	}
-	res, err := http.Get(h.api.URL + "/manage/")
+	res, err := http.Post(h.api.URL+"/admin/devpass", "application/json", strings.NewReader(`{"note":"x"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	res.Body.Close()
+	if res.StatusCode == 200 {
+		t.Fatal("devpass reachable from the public listener")
+	}
+	res, err = http.Get(h.api.URL + "/manage/")
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -10,10 +10,19 @@ enum PlaybackPlatform: String, CaseIterable, Codable, Identifiable, Sendable {
         switch self { case .apple: "播放"; case .qq: "去 QQ 音乐听"; case .netease: "去网易云听" }
     }
     var searchTitle: String { self == .qq ? "在 QQ 音乐搜索" : "在网易云搜索" }
+    /// What the button says for the reader's own platform: it plays, wherever that happens (0.5.53).
+    /// `listenTitle` stays for the other platform offered as a fallback, where leaving is the point.
+    static let playTitle = "播放"
     func searchURL(_ query: String) -> URL {
-        var c = URLComponents(string: self == .qq ? "https://y.qq.com/n/ryqq/search" : "https://music.163.com/#/search")!
-        if self == .qq { c.queryItems = [.init(name: "w", value: query), .init(name: "t", value: "song")] }
-        else { c.fragment = "/search/m/?s=" + (query.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed.subtracting(CharacterSet(charactersIn: "&#?="))) ?? "") + "&type=1" }
+        if self == .qq {
+            var c = URLComponents(string: "https://y.qq.com/n/ryqq/search")!
+            c.queryItems = [.init(name: "w", value: query), .init(name: "t", value: "song")]
+            return c.url!
+        }
+        var c = URLComponents(string: "https://music.163.com/#/search")!
+        let allowed = CharacterSet.urlQueryAllowed.subtracting(CharacterSet(charactersIn: "&#?=%+"))
+        let encoded = query.addingPercentEncoding(withAllowedCharacters: allowed) ?? ""
+        c.percentEncodedFragment = "/search/m/?s=" + encoded + "&type=1"
         return c.url!
     }
 }
@@ -88,20 +97,53 @@ struct PlatformRecording: Codable, Equatable, Identifiable, Sendable {
     func matches(_ link: PlatformSongLink) -> Bool {
         platform == link.platform && (identifier == link.identifier || numericID == link.identifier)
     }
+    var formattedDuration: String? {
+        guard seconds > 0 else { return nil }
+        let total = Int(seconds.rounded())
+        return String(format: "%d:%02d", total / 60, total % 60)
+    }
     var work: Work {
         .init(id: WorkID(rawValue: id)!, title: title, creator: artists.joined(separator: "、"), kind: "歌曲", art: artwork,
             detail: album, url: url.absoluteString, linkedCreatorIDs: [], platformRecording: self)
     }
-    static func ranking(_ source: Work, candidate: Self) -> Int {
-        func key(_ value: String) -> String { LeadMatch.norm(value) }
-        guard key(source.title) == key(candidate.title) else { return 0 }
-        let artists = source.platformRecording?.artists ?? source.creator.components(separatedBy: CharacterSet(charactersIn: "、,/&，"))
-        guard Set(artists.map(key).filter { !$0.isEmpty }) == Set(candidate.artists.map(key)) else { return 0 }
-        var score = 2
-        let album = source.platformRecording?.album ?? source.discovery?.releaseTitle ?? ""
-        if !album.isEmpty, !candidate.album.isEmpty { guard key(album) == key(candidate.album) else { return 0 }; score += 1 }
+    static func artists(for source: Work) -> [String] {
+        source.platformRecording?.artists ?? source.creator.components(separatedBy: CharacterSet(charactersIn: "、,/&，＆／;；"))
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+    }
+    private static let artistAliasIDs: [String: String] = {
+        var owners: [String: Set<String>] = [:]
+        for (id, names) in StoryNameTable.bundledAliases() where id.hasPrefix("Q") {
+            for name in names {
+                let normalized = LeadMatch.norm(name)
+                if !normalized.isEmpty { owners[normalized, default: []].insert(id) }
+            }
+        }
+        return owners.compactMapValues { $0.count == 1 ? $0.first : nil }
+    }()
+    static func sameSongAndArtists(_ source: Work, candidate: Self) -> Bool {
+        let candidateTitles = [source.title, source.discovery?.canonicalTitle].compactMap { $0 }.filter { !$0.isEmpty }
+        guard candidateTitles.contains(where: { LeadMatch.same($0, candidate.title, loose: false) }) else { return false }
+        func artistKey(_ name: String) -> String {
+            let key = LeadMatch.norm(name)
+            return artistAliasIDs[key] ?? key
+        }
+        let sourceArtists = Set(artists(for: source).map(artistKey).filter { !$0.isEmpty })
+        if sourceArtists.isEmpty { return true }
+        return sourceArtists == Set(candidate.artists.map(artistKey).filter { !$0.isEmpty })
+    }
+    static func durationDifference(_ source: Work, candidate: Self) -> Double? {
         let seconds = source.platformRecording?.seconds ?? source.catalogTrack.map { Double($0.milliseconds) / 1000 } ?? 0
-        if seconds > 0, candidate.seconds > 0 { guard abs(seconds - candidate.seconds) <= 3 else { return 0 }; score += 1 }
+        return seconds > 0 && candidate.seconds > 0 ? abs(seconds - candidate.seconds) : nil
+    }
+    static func ranking(_ source: Work, candidate: Self) -> Int {
+        guard sameSongAndArtists(source, candidate: candidate) else { return 0 }
+        var score = 2
+        let album = source.platformRecording?.album ?? source.discovery?.releaseTitle ?? (source.catalogTrack == nil ? "" : source.detail)
+        if !album.isEmpty, !candidate.album.isEmpty { guard LeadMatch.same(album, candidate.album, loose: false) else { return 0 }; score += 1 }
+        if let diff = durationDifference(source, candidate: candidate) {
+            guard diff <= 3 else { return 0 }
+            score += 1
+        }
         return score
     }
     /// Automatic handoff needs a single distinct candidate with all four

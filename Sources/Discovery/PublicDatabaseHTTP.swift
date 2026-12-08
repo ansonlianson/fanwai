@@ -12,6 +12,24 @@ actor PublicDatabaseHTTP {
     private let paced: Bool
     private var last: [String: ContinuousClock.Instant] = [:]
     private var pausedUntil: [String: ContinuousClock.Instant] = [:]
+    /// Sites that did not answer at all (0.5.53, anson 12-02 「开梯子和不开梯子使用是否有体验区别」): without a VPN
+    /// Wikidata/Wikipedia hang until the timeout, and every lookup paid that wait again, several times
+    /// in a row. After one such failure the site is skipped for a few minutes; all Wikimedia sites
+    /// count as one, since they are blocked together.
+    private var unreachableUntil: [String: ContinuousClock.Instant] = [:]
+    nonisolated static let unreachablePause: Duration = .seconds(300)
+    nonisolated static func scope(_ url: URL) -> String {
+        WikidataRequestPacer.isWikimedia(url) ? "wikimedia" : (url.host?.lowercased() ?? "")
+    }
+    /// A failure that means the site cannot be reached from here, not that this one request was bad.
+    nonisolated static func unreachable(_ error: Error) -> Bool {
+        guard let code = (error as? URLError)?.code else { return false }
+        return [.timedOut, .cannotConnectToHost, .networkConnectionLost, .secureConnectionFailed].contains(code)
+    }
+    func isUnreachable(_ url: URL) -> Bool {
+        guard let until = unreachableUntil[Self.scope(url)] else { return false }
+        return ContinuousClock.now < until
+    }
     private var flights: [String: Task<Data, Error>] = [:]
     private var expandedLinks: [URL: URL] = [:]
     init(directory: URL? = PianwaiRuntime.applicationDirectory("PublicDatabase-v1"), paced: Bool = true,
@@ -30,11 +48,13 @@ actor PublicDatabaseHTTP {
            Date().timeIntervalSince(cached.fetchedAt) < (cached.status == 200 ? 7 * 86400 : 300) {
             guard cached.status == 200 else { throw CatalogError.notFound }; return cached.data
         }
+        if isUnreachable(url) { throw CatalogError.server }
         if let flight = flights[key] { return try await flight.value }
         let task = Task { try await self.load(url, body: body, path: path) }
         flights[key] = task
         defer { flights[key] = nil }
-        return try await task.value
+        // A caller that gives up (the lookup's time limit) stops the request too.
+        return try await withTaskCancellationHandler { try await task.value } onCancel: { task.cancel() }
     }
     /// A saved answer for this address, without any request.
     func saved(_ url: URL) -> Data? {
@@ -76,11 +96,24 @@ actor PublicDatabaseHTTP {
         let maxAttempts = host == "musicbrainz.org" ? 2 : 1
         for attempt in 0...maxAttempts {
             try await reserve(host)
-            var request = SourceHTTP.request(url); request.timeoutInterval = 9
+            var request = SourceHTTP.request(url)
+            // Wikimedia answers within a second or two when it is reachable at all.
+            request.timeoutInterval = WikidataRequestPacer.isWikimedia(url) ? 6 : 9
             if let body { request.httpMethod = "POST"; request.httpBody = body; request.setValue("application/json", forHTTPHeaderField: "Content-Type") }
-            let (bytes, response) = try await loader(request)
+            let loaded: (Data, HTTPURLResponse)
+            do { loaded = try await loader(request) }
+            catch {
+                if Self.unreachable(error) { unreachableUntil[Self.scope(url)] = .now.advanced(by: Self.unreachablePause) }
+                throw error
+            }
+            let (bytes, response) = loaded
             if paced { last[host] = .now }
             guard bytes.count <= 4_000_000 else { throw CatalogError.invalidData }
+            // Apple refuses with 403 as well as 429 once its per-minute limit is passed.
+            if host == "itunes.apple.com", [403, 429].contains(response.statusCode) {
+                await ITunesRequestLimiter.shared.refused(url)
+                throw CatalogError.throttled
+            }
             if response.statusCode == 429 || response.statusCode == 503 {
                 let delay = max(2, PublicRelationService.retryDelay(response.value(forHTTPHeaderField: "Retry-After")))
                 pausedUntil[host] = .now.advanced(by: .seconds(delay))

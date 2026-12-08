@@ -8,6 +8,7 @@ enum SeedNowContent {
     static let rankedStoryIDs: Set<String> = ["pool", "jane", "actor", "utada", "olkmv"]
 
     static func stories(for id: String) -> [Story] {
+        guard PresetContent.enabled else { return [] }
         switch id {
         case "pool":
             return [
@@ -46,7 +47,10 @@ enum SeedNowContent {
         default: return []
         }
     }
-    static func entity(_ id: String) -> SeedGraph.Entity? { SeedGraph.bundled[id] ?? extras.first { $0.id == id } }
+    static func entity(_ id: String) -> SeedGraph.Entity? {
+        guard PresetContent.enabled else { return nil }
+        return SeedGraph.bundled[id] ?? extras.first { $0.id == id }
+    }
     static let extras: [SeedGraph.Entity] = [
         .init(id: "actor", kind: .song, title: "Actor", subtitle: "几田莉拉", artworkAsset: "review-actor", fallbackGlyph: nil,
               hook: "写《Actor》时，几田莉拉想到的是她妈妈", actions: ["下一首播放", "稍后听"]),
@@ -57,6 +61,7 @@ enum SeedNowContent {
     ]
     static var connectionGraph: SeedGraph {
         let graph = SeedGraph.bundled
+        guard PresetContent.enabled else { return SeedGraph(version: graph.version, root: graph.root, entities: [], relations: []) }
         let actorEdges = connections("actor").map { SeedGraph.Relation(from: "actor", to: $0.entity.id, label: $0.label) }
         let additions = ReviewedRelations.browsingEdges.filter { edge in
             !graph.relations.contains { $0.from == edge.from && $0.to == edge.to }

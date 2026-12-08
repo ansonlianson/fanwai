@@ -1,7 +1,53 @@
 import SwiftUI
 
-/// Text-only release notes. The final release owner must match this list to the shipped candidate.
+/// Release notes for the testers on the external build. 0.5.65 (anson 12-03: 「不需要更新这么多内容了，只总结几个
+/// 相比于外部用户组的几个主要更新就行。有必要的可以配图片和说明」): a handful of the main changes since the external
+/// group's 0.5.46, each with a picture where one helps. When the external group moves up, write the next sheet against
+/// the new `externalBaseline` the same way — the few things a person coming from there will notice.
 struct WhatsNewSheet: View {
+    struct Change: Identifiable {
+        let since: String
+        let icon: String
+        let title: String
+        let detail: String
+        /// A picture from the app (ShopPlates/whatsnew), shown above the title.
+        var image: String? = nil
+        var id: String { title }
+    }
+    /// The build the external TestFlight group had before 0.5.68: 0.5.65 (86), sent to the external group on 12-04
+    /// (0.5.66 and 0.5.67 stayed internal and added nothing to this sheet).
+    static let externalBaseline = "0.5.65"
+    static let changes: [Change] = [
+        .init(since: "0.5.68", icon: "key", title: "查歌服务",
+              detail: "可以用自己的 DeepSeek 或 OpenAI 密钥查歌，在「设置 › 查歌服务」里选。",
+              image: "service.jpg"),
+        .init(since: "0.5.68", icon: "gearshape", title: "设置",
+              detail: "设置按查歌、播放、隐私、关于重新排了。",
+              image: "settings.jpg"),
+        .init(since: "0.5.65", icon: "rectangle.3.group", title: "唱片墙",
+              detail: "收藏和搜索合成了一面墙。架子上是正在放和最近放过的唱片，往左滑一张张往回翻；下面挂着你收藏的歌。墙顶往下拉就能搜。",
+              image: "wall.jpg"),
+        .init(since: "0.5.65", icon: "hand.draw", title: "左右滑动切换",
+              detail: "在此刻往左滑到唱片墙，在唱片墙往右滑回此刻，画面跟着手指走。点底部的此刻和唱片墙也一样。"),
+        .init(since: "0.5.65", icon: "arrow.turn.down.right", title: "线索",
+              detail: "原来的关系图。点正在放的唱片封套打开：一页是一件作品和它连着的作品，点一行往下走，右滑回上一页，下拉收起。走出来的一条路可以做成卡片分享。",
+              image: "clue.jpg"),
+        .init(since: "0.5.65", icon: "text.alignleft", title: "故事更好读",
+              detail: "第一段先讲最出人意料的那件事。外文原话都有中文，带金色点线的点一下能看原文。可以跨段选中，复制或分享。",
+              image: "story.jpg"),
+        .init(since: "0.5.65", icon: "bolt", title: "查歌更稳",
+              detail: "查的时候离开番外、断了网，回来会接着查完；不开梯子也快一些。每人每天的查歌用量有上限，到了会提示，可以直接联系作者。"),
+    ]
+    static var shown: [Change] { changes.filter { compare($0.since, externalBaseline) > 0 } }
+    static func compare(_ a: String, _ b: String) -> Int {
+        let x = a.split(separator: ".").compactMap { Int($0) }, y = b.split(separator: ".").compactMap { Int($0) }
+        for i in 0..<max(x.count, y.count) {
+            let l = i < x.count ? x[i] : 0, r = i < y.count ? y[i] : 0
+            if l != r { return l < r ? -1 : 1 }
+        }
+        return 0
+    }
+
     let onContinue: () -> Void
     let onContact: () -> Void
     private var version: String { SettingsView.version }
@@ -23,19 +69,10 @@ struct WhatsNewSheet: View {
 
                     GlassNestedCard(cornerMinimum: 22, fillOpacity: 0.17) {
                         VStack(alignment: .leading, spacing: 0) {
-                            change("sparkles", "无需体验码，随意使用", "查歌不再填体验码，也不用先配置服务。选好音乐平台就能开始。")
-                            rule
-                            change("button.programmable", "操作按钮，一按开查", "把「查这首歌」加到操作按钮或小组件，查好后回番外查看。")
-                            rule
-                            change("square.and.arrow.up", "把故事和关联分享出去", "长按故事选取原文，或在作品卡片、关系图里生成分享图。")
-                            rule
-                            change("bubble.left", "结果有问题，直接反馈", "点此刻页右上角「···」→「反馈结果」。设置和「联系作者」也搬到了这里。")
-                            rule
-                            change("checkmark.circle", "收藏可以多选了", "点收藏页右上角「多选」，选好后点垃圾桶，一并移出。")
-                            rule
-                            change("music.note", "回到原平台听歌", "QQ 音乐、网易云音乐的歌曲、专辑和歌手都有对应入口。")
-                            rule
-                            change("waveform.path", "查好后，轻轻提醒", "留在 App 里等结果时，完成只轻触一下。")
+                            ForEach(Array(Self.shown.enumerated()), id: \.element.id) { index, item in
+                                if index > 0 { rule }
+                                change(item)
+                            }
                         }.padding(.horizontal, 18)
                     }
                 }
@@ -62,15 +99,28 @@ struct WhatsNewSheet: View {
         .presentationDetents([.fraction(0.79), .large]).presentationDragIndicator(.visible)
     }
     private var rule: some View { Rectangle().fill(FanwaiPalette.hairline).frame(height: 0.5) }
-    private func change(_ icon: String, _ title: String, _ detail: String) -> some View {
-        HStack(alignment: .top, spacing: 13) {
-            Image(systemName: icon).font(.system(size: 21, weight: .medium))
-                .foregroundStyle(FanwaiPalette.inkSecondary).frame(width: 26, height: 26)
-                .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 8) {
-                Text(title).font(.system(size: 17, weight: .semibold))
-                Text(detail).font(.system(size: 14)).foregroundStyle(FanwaiPalette.inkSecondary).lineSpacing(4)
-                    .fixedSize(horizontal: false, vertical: true)
+    private func change(_ item: Change) -> some View {
+        VStack(alignment: .leading, spacing: 14) {
+            if let name = item.image {
+                if let url = Bundle.main.url(forResource: name, withExtension: nil, subdirectory: "ShopPlates/whatsnew"),
+                   let picture = UIImage(contentsOfFile: url.path) {
+                Image(uiImage: picture)
+                    .resizable().scaledToFit()
+                    .frame(maxWidth: .infinity)
+                    .clipShape(.rect(cornerRadius: 12))
+                    .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(.white.opacity(0.08), lineWidth: 0.5))
+                    .accessibilityHidden(true)
+                }
+            }
+            HStack(alignment: .top, spacing: 13) {
+                Image(systemName: item.icon).font(.system(size: 21, weight: .medium))
+                    .foregroundStyle(FanwaiPalette.inkSecondary).frame(width: 26, height: 26)
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(item.title).font(.system(size: 17, weight: .semibold))
+                    Text(item.detail).font(.system(size: 14)).foregroundStyle(FanwaiPalette.inkSecondary).lineSpacing(4)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
         }.padding(.vertical, 18).frame(maxWidth: .infinity, alignment: .leading)
     }

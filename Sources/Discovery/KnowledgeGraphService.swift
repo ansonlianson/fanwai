@@ -66,9 +66,13 @@ enum KnowledgeError: Error, LocalizedError {
     }
     static func message(_ error: Error) -> String {
         if let known = error as? KnowledgeError { return known.localizedDescription }
-        if let network = error as? URLError,
-           [.notConnectedToInternet, .networkConnectionLost, .timedOut, .cannotConnectToHost].contains(network.code) {
-            return "暂时无法联网，已有资料仍可浏览。"
+        if let network = error as? URLError {
+            if network.code == .notConnectedToInternet { return "手机没有联网，已有资料仍可浏览。" }
+            // The phone is online but Wikidata did not answer: without a VPN it usually cannot be
+            // reached from 中国大陆 (REQ-1202 #2). Saying 「无法联网」 named the wrong cause.
+            if [.networkConnectionLost, .timedOut, .cannotConnectToHost, .secureConnectionFailed, .cannotFindHost].contains(network.code) {
+                return "连不上维基数据，已有资料仍可浏览。"
+            }
         }
         return "这份关联资料暂时无法载入，请稍后再试。"
     }

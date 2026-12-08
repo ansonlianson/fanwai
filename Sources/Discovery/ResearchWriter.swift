@@ -266,7 +266,7 @@ struct ResearchWriter: Sendable {
         4. relation只能取：performance_of/arrangement_of/remix_of/adaptation_of/cover_of/original_recording_of/part_of/created_for/used_in/samples/inspired_by/music_video_of/composed_by/arranged_by/performed_by/featured_by/directed_by/authored_by/other。
         5. 每条relation必须给source_id（S1..Sn）、quote（从该source逐字摘取支持该关系的原文短引，8–160字，不能用译文）和why（40字内简体中文说明）。程序会逐字核对引文，找不到的关系会被丢弃。from和to只能是current或leads里已定义的ref，提到新作品要先在leads里加节点。
         6. 方向：翻唱/采样/改编类关系里，from是后来的、衍生的一方，to是更早的原曲。当前曲目被别人翻唱或采样时，写成「那首作品 → current」，不能写成「current → 那首作品」。同名的其他艺人录音，只有原文明确说它是原曲/原唱时才能作为to。
-        7. 最值得找的是：旋律或歌词从哪里来（圣歌、古典、民谣、被翻唱的原曲、采样来源）；改编/现场/管弦乐等版本对应的原曲和原作；这首歌出自或用于的具体作品。歌手、作曲等人物和同歌手的其他歌不是重点。粉丝自制的混剪、MAD、OP替换、手书、改词恶搞等非官方内容不算关联，不要提取。只是听起来相似、有人觉得像、被指抄袭之类的说法也不算关联，不要提取。
+        7. 最值得找的是：旋律或歌词从哪里来（圣歌、古典、民谣、被翻唱的原曲、采样来源）；改编/现场/管弦乐等版本对应的原曲和原作；这首歌出自或用于的具体作品。歌手、作曲等人物和同歌手的其他歌不是重点。当前若是专辑(release)，某首收录曲独有的灵感、翻唱或采样必须挂在该曲下，不要直接挂到整张专辑。粉丝自制的混剪、MAD、OP替换、手书、改词恶搞等非官方内容不算关联，不要提取。只是听起来相似、有人觉得像、被指抄袭之类的说法也不算关联，不要提取。
         8. 改编(adaptation_of)和灵感(inspired_by)关系，来源里写了两边问世年份的，给from_year和to_year（四位数字，分别是from一方和to一方的问世年份；来源没写就省略，不要凭记忆填）。from是后来的一方，它的年份不应早于to。
         9. 名字按来源里的写法给：节点可加aliases数组，列出来源中出现的其他写法（原文名、中文名、英文名）。如果当前歌曲在来源里用了别的写法（例如罗马字歌名对应的日文原名），放进顶层current_names数组。
         仅输出JSON：
@@ -277,9 +277,9 @@ struct ResearchWriter: Sendable {
     }
 
     /// The story call reads every page (0.5.23 live run: two of five lost stories sat on a page
-    /// found by a catalogue query), but a heavy packet is trimmed to 12,000 characters, the
-    /// longest pages first. With the 同门 stage this keeps a tie-in song at about ¥0.1 at the
-    /// daytime price (AHA-PLAN §3.2).
+    /// found by a catalogue query), but a heavy packet is trimmed to 12,000 characters using
+    /// relevance-windowed excerpting around song mentions and interview/creation cues rather than
+    /// blind head truncation (which cut off track discussions buried mid-interview).
     static func storyMaterials(_ packet: ResearchMaterialPacket, limit: Int = 12_000) -> ResearchMaterialPacket {
         let lengths = packet.sources.map(\.text.count)
         guard lengths.reduce(0, +) > limit, !lengths.isEmpty else { return packet }
@@ -292,9 +292,47 @@ struct ResearchWriter: Sendable {
             let next = (limit - short.reduce(0, +)) / long
             settled = next == allowance; allowance = next
         }
+        let nameTerms = ResearchMaterials.observedNameVariants(packet.topic)
+            .map(ResearchMaterials.normalized).filter { $0.count >= 2 }
+        let storyCues = [
+            "インタビュー", "語った", "振り返", "制作", "作曲", "作詞", "歌詞", "アレンジ", "編曲",
+            "録音", "レコーディング", "モチーフ", "着想", "インスパイア", "オマージュ", "きっかけ", "誕生", "秘話",
+            "interview", "wrote", "written", "recorded", "recording", "inspired", "inspiration", "melody",
+            "lyrics", "composer", "songwriter", "remember", "story behind", "making of", "studio",
+            "创作", "录制", "录音", "灵感", "回忆", "采访", "幕后", "编曲", "作曲", "作词", "契机"
+        ]
+        func windowedExcerpt(_ text: String, budget: Int) -> String {
+            guard text.count > budget else { return text }
+            let paragraphs = text.components(separatedBy: "\n").filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
+            var chunks: [String] = []
+            for p in paragraphs {
+                let chars = Array(p)
+                for start in stride(from: 0, to: chars.count, by: 450) {
+                    chunks.append(String(chars[start..<min(start + 450, chars.count)]))
+                }
+            }
+            guard !chunks.isEmpty else { return String(text.prefix(budget)) }
+            let scores: [Int] = chunks.enumerated().map { idx, chunk in
+                let norm = ResearchMaterials.normalized(chunk), lower = chunk.lowercased()
+                let titleHit = nameTerms.contains(where: { norm.contains($0) }) ? 30 : 0
+                let cueHits = storyCues.filter { lower.contains($0) }.count * 6
+                let headBonus = idx == 0 ? 8 : 0
+                return titleHit + cueHits + headBonus
+            }
+            let order = chunks.indices.sorted { scores[$0] == scores[$1] ? $0 < $1 : scores[$0] > scores[$1] }
+            var chosen: [Int: String] = [:], available = budget
+            for idx in order where available > 0 {
+                for neighbor in [idx, idx - 1, idx + 1] where chunks.indices.contains(neighbor) && chosen[neighbor] == nil && available > 0 {
+                    let piece = String(chunks[neighbor].prefix(available))
+                    chosen[neighbor] = piece
+                    available -= piece.count + 2
+                }
+            }
+            return chosen.keys.sorted().compactMap { chosen[$0] }.joined(separator: "\n\n")
+        }
         let sources = packet.sources.map { source in
             source.text.count <= allowance ? source : ResearchSource(id: source.id, url: source.url, title: source.title,
-                publisher: source.publisher, text: String(source.text.prefix(allowance)), purposes: source.purposes,
+                publisher: source.publisher, text: windowedExcerpt(source.text, budget: allowance), purposes: source.purposes,
                 authority: source.authority, publishedAt: source.publishedAt)
         }
         return ResearchMaterialPacket(topic: packet.topic, queries: packet.queries, sources: sources,
@@ -319,9 +357,11 @@ struct ResearchWriter: Sendable {
         - 逐句写：每句只讲自己引文能直接支持的事实，原文没有的数字、年份、人物和经过一律不写。引文必须逐字摘自对应source的text，8–160字，不能用译文代替原文。
         - 篇幅跟着材料走：有完整经过时250–400个汉字，材料少时100–200字，不凑数；不写标题，不用套话，不写「未检索到」之类的任务旁白。
         - sources里没有这样的具体事件（只有曲目表、发行信息、商品页、剧情介绍），必须输出{"story":null}。宁缺毋滥。
+        - 对读者说的一句话（开头的一句设问，或两段之间的一句过渡）可以标\"voice\":true，可以没有evidence，但不能带任何新事实：不出现数字，不出现前文没写过的人名、作品名或歌词，也不描述前文没写过的声音、唱法或编曲；最多一句。不要用对读者说的话收尾，不写「下次听到……」「你可以留意……」这类提示。新起一段的句子标\"paragraph\":true。
+        \(StoryQuoteRules.promptRule)
         - mentions列出正文里写到的所有人名、乐队或团体名、作品名，必须与正文中的写法一字不差，最多16个。
         仅输出JSON：
-        {"story":{"subject":"work|album|artist","subject_name":"讲的对象的名字","sentences":[{"text":"一句简体中文","evidence":[{"source_id":"S1","quote":"支持这句的原文短引"}]}],"mentions":["正文里出现的作品名或人名"]}} 或 {"story":null}
+        {"story":{"subject":"work|album|artist","subject_name":"讲的对象的名字","sentences":[{"text":"一句简体中文","evidence":[{"source_id":"S1","quote":"支持这句的原文短引"}],"paragraph":false},{"text":"另起一段：她说：“引号里写原话的中文译文。”","evidence":[{"source_id":"S2","quote":"支持这句的原文短引"}],"quote":{"original":"原话原文","speaker":"说话人"},"paragraph":true}],"mentions":["正文里出现的作品名或人名"]}} 或 {"story":null}
         材料JSON：
         \(payload)
         """
@@ -338,10 +378,12 @@ struct ResearchWriter: Sendable {
         - 逐句写：每句只讲自己引文能直接支持的事实，原文没有的数字、年份、人物和经过一律不写。引文必须逐字摘自对应source的text，8–160字，不能用译文代替原文。
         - 篇幅跟着材料走：有完整经过时250–400个汉字，把经过讲完整；材料少时100–200字，不凑数。不写标题，不用「不仅…更是」「值得一提的是」「娓娓道来」等套话，禁止写「未检索到」「尚未核实」等任务旁白。
         - 故事与卡片完全独立，不需要对齐任何节点ref。
+        - 对读者说的一句话（开头的一句设问，或两段之间的一句过渡）可以标\"voice\":true，可以没有evidence，但不能带任何新事实：不出现数字，不出现前文没写过的人名、作品名或歌词，也不描述前文没写过的声音、唱法或编曲；最多一句。不要用对读者说的话收尾，不写「下次听到……」「你可以留意……」这类提示。新起一段的句子标\"paragraph\":true。
+        \(StoryQuoteRules.promptRule)
         - 如果sources里只有曲目表、发行日期、榜单或单纯署名，没有具体幕后事件，必须输出{"story":null}。宁缺毋滥。
         仅输出JSON：
         - mentions列出正文里写到的所有人名、乐队或团体名、作品名（不含当前这首歌本身），一个都不要漏，必须与正文中的写法一字不差，最多16个。
-        {"story":{"subject":"recording|music_work|album|artist|work","sentences":[{"text":"一句简体中文","evidence":[{"source_id":"S1","quote":"支持这句的原文短引"}]}],"mentions":["正文里出现的作品名或人名"]}} 或 {"story":null}
+        {"story":{"subject":"recording|music_work|album|artist|work","sentences":[{"text":"一句简体中文","evidence":[{"source_id":"S1","quote":"支持这句的原文短引"}],"paragraph":false},{"text":"另起一段：她说：“引号里写原话的中文译文。”","evidence":[{"source_id":"S2","quote":"支持这句的原文短引"}],"quote":{"original":"原话原文","speaker":"说话人"},"paragraph":true}],"mentions":["正文里出现的作品名或人名"]}} 或 {"story":null}
         材料JSON：
         \(payload)
         """
@@ -360,11 +402,21 @@ struct ResearchWriter: Sendable {
         v3.2格式：节点仍用leads，每项必须有ref、name、target_type、creator。target_type只能是recording/music_work/movement/release/game/film/tv/video/book/manga/person/group，不能用album、artist、work。可选zh/en/canonical_title/composer/arranger/performers/work_number/movement/release_title/edition；不确定的字段省略。原文名优先，zh和en只写材料实际出现的通行别名，不自行翻译专名。
         先区分层级：例如虚构的现场录音Aurora(Live)演奏的是音乐作品Aurora；若Aurora改编自Dawn，则current→Aurora用performance_of，Aurora→Dawn用arrangement_of。不能跳成current→Dawn的普通演奏，也不把音乐作品当录音。歌名相同不代表相同录音。所有箭头遵守共同合同，不因同页出现名字就补关系。证据没有的层级不猜。
         每条relations用from、to、relation、why、source_id、quote。source_id是sources的编号；quote必须逐字摘自对应text，不能把译文当原文。证据须支持这两个对象间的关系，不只是提到名字。身份不确定不输出相关关系。
-        story不是整段字符串，而是{"subject":"recording|music_work|album|artist|work","subject_ref":"current或节点ref","sentences":[{"text":"一句具体中文","evidence":[{"source_id":"S编号","quote":"直接支持本句全部事实的原文短引"}]}]}。每句只讲能被自己的引文支持的事实，原文没有的数字、年份、人物和经过不能添加。材料只支持一部分就只写那部分，不凑句数，不用资料不足解释段。故事总篇幅和文风沿用上面共同规则，无标题。
+        story不是整段字符串，而是{"subject":"recording|music_work|album|artist|work","subject_ref":"current或节点ref","sentences":[{"text":"一句具体中文","evidence":[{"source_id":"S编号","quote":"直接支持本句全部事实的原文短引"}],"paragraph":false}]}。对读者说、不含新事实的一句话（开头设问或两段之间的过渡）可标"voice":true且不带evidence，最多一句，不用它收尾（不写「下次听到……」「你可以留意……」）；新段落的首句标"paragraph":true。引外文原话的句子在引号里写中文译文，并加"quote":{"original":"逐字原文","speaker":"说话人"}（歌词写"speaker":"歌词","lyric":true）；只有一句原话正是故事核心时才在它的quote里加"golden":true，多数故事没有，不要硬挑。每句只讲能被自己的引文支持的事实，原文没有的数字、年份、人物和经过不能添加。材料只支持一部分就只写那部分，不凑句数，不用资料不足解释段。故事总篇幅和文风沿用上面共同规则，无标题。
         所有quote为8–160个原文字符。模型不输出任何网址或来源名，程序按编号绑定；节点如有精确身份条目，可以用identity_source_id指向实际sources，否则省略。只给JSON：{"leads":[...],"relations":[...],"story":{...}或null}。
         输入材料：
-        \(String(decoding: try encoder.encode(packet), as: UTF8.self))
+        \(String(decoding: try encoder.encode(PromptMaterials(packet)), as: UTF8.self))
         """
+    }
+
+    /// The material as the model sees it: no clock readings or timings. A lookup continued after the
+    /// phone left must send the very same prompt, so the relay can hand back the answer it already
+    /// finished for it (REQ-1202 #1, B); the model never used them anyway.
+    struct PromptMaterials: Encodable {
+        let version: Int, topic: ResearchTopic, queries: [ResearchQuery], sources: [ResearchSource]
+        init(_ packet: ResearchMaterialPacket) {
+            version = packet.version; topic = packet.topic; queries = packet.queries; sources = packet.sources
+        }
     }
 
     static func requestBody(input: String, system: String, choice: ResearchWriterChoice, maxTokens: Int) throws -> Data {
@@ -561,18 +613,63 @@ struct ResearchWriter: Sendable {
             rejectedRelations: relations.count - kept.count, storyRejection: rejection, observedURLs: packet.sources.map(\.url))
     }
 
+    struct RelationGroundReport {
+        let leads: [[String: Any]]
+        let relations: [[String: Any]]
+        let rawCount: Int
+        let rejections: [String: Int]
+    }
+
+    struct StoryGroundReport {
+        let story: [String: Any]?
+        let rejection: String?
+    }
+
+    /// Locates `quote` inside `page.text` (first exact/case-insensitive, then via a 12-char anchor)
+    /// and returns a `±radius` character window around it so relation grounding checks local context
+    /// rather than letting two unrelated sections of a long album page cross-contaminate.
+    static func localWindow(around quote: String, in page: ResearchSource, radius: Int = 280) -> String? {
+        let text = page.text
+        guard !text.isEmpty, !quote.isEmpty else { return nil }
+        let trimmed = quote.trimmingCharacters(in: .whitespacesAndNewlines)
+        var anchorRange = text.range(of: trimmed, options: [.caseInsensitive, .widthInsensitive])
+        if anchorRange == nil {
+            let clean = trimmed.replacingOccurrences(of: #"\[\d{1,3}\]"#, with: "", options: .regularExpression)
+            if clean.count >= 8 {
+                let prefix = String(clean.prefix(min(18, clean.count)))
+                anchorRange = text.range(of: prefix, options: [.caseInsensitive, .widthInsensitive])
+            }
+            if anchorRange == nil, clean.count >= 16 {
+                let midStart = clean.index(clean.startIndex, offsetBy: clean.count / 3)
+                let midEnd = clean.index(midStart, offsetBy: min(14, clean.distance(from: midStart, to: clean.endIndex)))
+                anchorRange = text.range(of: String(clean[midStart..<midEnd]), options: [.caseInsensitive, .widthInsensitive])
+            }
+        }
+        guard let range = anchorRange else { return nil }
+        let start = text.index(range.lowerBound, offsetBy: -radius, limitedBy: text.startIndex) ?? text.startIndex
+        let end = text.index(range.upperBound, offsetBy: radius, limitedBy: text.endIndex) ?? text.endIndex
+        return String(text[start..<end])
+    }
+
     /// Call A grounding (AHA-PLAN §3.3, revised after STEP1-RESULTS). An edge is kept when
     /// its quote is on a fetched page that names both ends, as pages print them (subtitles,
     /// bilingual titles and 第二期/第2期 included). A quote that states the opposite direction
     /// turns the edge round instead of dropping a true relation. Nothing falls back to
     /// "the first source" and no relation type is rewritten into another meaning.
     static func groundRelations(_ text: String, packet: ResearchMaterialPacket, knownNames: [String] = []) throws -> (leads: [[String: Any]], relations: [[String: Any]]) {
+        let report = try groundRelationsDetailed(text, packet: packet, knownNames: knownNames)
+        return (report.leads, report.relations)
+    }
+
+    static func groundRelationsDetailed(_ text: String, packet: ResearchMaterialPacket, knownNames: [String] = []) throws -> RelationGroundReport {
         guard let start = text.firstIndex(of: "{"), let end = text.lastIndex(of: "}"), start < end,
               let raw = try JSONSerialization.jsonObject(with: Data(text[start...end].utf8)) as? [String: Any] else {
-            return ([], [])
+            return .init(leads: [], relations: [], rawCount: 0, rejections: ["badJSON": 1])
         }
         var leads = (raw["leads"] as? [[String: Any]] ?? []).filter { ($0["ref"] as? String) != "current" }
         let rawRelations = raw["relations"] as? [[String: Any]] ?? []
+        var rejections: [String: Int] = [:]
+        func reject(_ reason: String) { rejections[reason, default: 0] += 1 }
         let pageKeys = Dictionary(packet.sources.map { ($0.id, ResearchProofRules.matchKey($0.title + " " + $0.text)) }, uniquingKeysWith: { a, _ in a })
         func page(citing id: String?, quote: String) -> ResearchSource? {
             guard (4...400).contains(quote.count) else { return nil }
@@ -684,22 +781,45 @@ struct ResearchWriter: Sendable {
         var kept: [[String: Any]] = [], seen = Set<String>()
         for edge in rawRelations.prefix(24) {
             guard var from = edge["from"] as? String, var to = edge["to"] as? String, from != to,
-                  var rel = edge["relation"] as? String, ResearchFacts.relations.contains(rel) else { continue }
+                  var rel = edge["relation"] as? String, ResearchFacts.relations.contains(rel) else { reject("invalidEdge"); continue }
             let quote = ((edge["quote"] ?? edge["evidence_quote"]) as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-            guard let page = page(citing: (edge["source_id"] ?? edge["evidence_source_id"]) as? String, quote: quote),
-                  appears(from, on: page), appears(to, on: page),
-                  !ResearchProofRules.contradictsRole(rel, quote: quote) else { continue }
+            guard let page = page(citing: (edge["source_id"] ?? edge["evidence_source_id"]) as? String, quote: quote) else { reject("quoteNotFound"); continue }
+            guard appears(from, on: page), appears(to, on: page) else { reject("entityMissingOnPage"); continue }
+            guard !ResearchProofRules.contradictsRole(rel, quote: quote) else { reject("roleContradiction"); continue }
+            // Quote-window grounding: on long multi-track pages, verify the target is actually near the quote
+            // (or in the page title), and prevent a track-specific inspiration/cover from leaking onto an album node.
+            if directional.contains(rel), let window = localWindow(around: quote, in: page, radius: 320) {
+                let localContext = page.title + " " + window
+                if page.text.count > 600, !appears(to, on: page, in: localContext) && !appears(from, on: page, in: localContext) {
+                    reject("quoteWindowMismatch"); continue
+                }
+                if packet.topic.layer == "release", from == "current",
+                   ["inspired_by", "samples", "cover_of", "arrangement_of", "remix_of"].contains(rel) {
+                    let quoteLower = quote.lowercased()
+                    let mentionsAlbumInQuote = appears("current", on: page, in: quote)
+                        || ["アルバム", "album", "专辑", "專輯", "今作", "本作"].contains { quoteLower.contains($0) }
+                    let trackCueInQuote = ["収録曲", "トラック", "track", "曲目", "楽曲", "单曲", "單曲", "歌曲", "一曲"].contains { quoteLower.contains($0) }
+                    let ownKeysSet = Set(names("current").map(ResearchProofRules.matchKey) + names(to).map(ResearchProofRules.matchKey))
+                    let titlePattern = try! NSRegularExpression(pattern: #"[《『「]([^》』」]{2,40})[》』」]"#)
+                    let otherQuotedTrack = titlePattern.matches(in: quote, range: NSRange(quote.startIndex..., in: quote))
+                        .compactMap { Range($0.range(at: 1), in: quote).map { String(quote[$0]) } }
+                        .contains { !ownKeysSet.contains(ResearchProofRules.matchKey($0)) }
+                    if !mentionsAlbumInQuote && (trackCueInQuote || otherQuotedTrack) {
+                        reject("albumTrackLeak"); continue
+                    }
+                }
+            }
             // A credit line names the person; the song it credits is the page's subject.
             // A credit can only point at a person or a group, never at another work.
             if credits.contains(rel) {
-                guard ["person", "group"].contains(type(to)), appears(to, on: page, in: quote) else { continue }
+                guard ["person", "group"].contains(type(to)), appears(to, on: page, in: quote) else { reject("creditUngrounded"); continue }
             }
             // A video about a song (a fan clip, a sign-language version) is made from it, never its inspiration.
-            if rel == "inspired_by", type(to) == "video", musicTypes.contains(type(from)) { continue }
+            if rel == "inspired_by", type(to) == "video", musicTypes.contains(type(from)) { reject("videoInspiration"); continue }
             // A film is not "adapted from" a single song; that claim belongs to the stage or book work.
-            if rel == "adaptation_of", screenTypes.contains(type(from)), musicTypes.contains(type(to)) { continue }
+            if rel == "adaptation_of", screenTypes.contains(type(from)), musicTypes.contains(type(to)) { reject("filmFromSong"); continue }
             if directional.contains(rel) {
-                if ResearchProofRules.onlyResemblance(quote) { continue }
+                if ResearchProofRules.onlyResemblance(quote) { reject("onlyResemblance"); continue }
                 func year(_ value: Any?) -> Int? {
                     let number = (value as? Int) ?? (value as? String).flatMap { Int($0.trimmingCharacters(in: .whitespaces)) }
                     return number.flatMap { (1000...2100).contains($0) ? $0 : nil }
@@ -810,27 +930,46 @@ struct ResearchWriter: Sendable {
             kept.insert(["from": "current", "to": "_piece", "relation": "performance_of", "why": "当前录音演奏的乐曲",
                          "url": arrangement["url"] ?? "", "evidence_quote": arrangement["evidence_quote"] ?? ""], at: 0)
         }
-        return (leads, kept)
+        return .init(leads: leads, relations: kept, rawCount: rawRelations.count, rejections: rejections)
     }
 
     /// Call B grounding (AHA-PLAN §3.3, 宁缺毋滥; revised after STEP1-RESULTS). Each sentence
     /// carries its own quotes. A quote must be on a fetched page (punctuation aside, small
     /// slips tolerated) and every number the sentence states must appear on a page it
-    /// cites: 2006年07月 and August both cover 2006年7月 and 8月. One unsupported sentence
-    /// other than the opening may be dropped; more than that withholds the story.
+    /// cites: 2006年07月 and August both cover 2006年7月 and 8月. At most one unsupported sentence
+    /// at any position may be dropped so long as ≥ 2 supported sentences (≥ 55 Han chars) remain.
     /// `wider`: the story is about what the song belongs to (its soundtrack, album, the work it
     /// was made for, its maker), asked for only when the song has no story of its own. It must
     /// say whose story it is, in a name some fetched page prints, so the page can label it.
     static func groundStory(_ text: String, packet: ResearchMaterialPacket, wider: Bool = false) -> [String: Any]? {
+        groundStoryDetailed(text, packet: packet, wider: wider).story
+    }
+
+    static func groundStoryDetailed(_ text: String, packet: ResearchMaterialPacket, wider: Bool = false) -> StoryGroundReport {
         guard let start = text.firstIndex(of: "{"), let end = text.lastIndex(of: "}"), start < end,
-              let root = try? JSONSerialization.jsonObject(with: Data(text[start...end].utf8)) as? [String: Any],
-              let story = root["story"] as? [String: Any],
-              let sentences = story["sentences"] as? [[String: Any]], !sentences.isEmpty, sentences.count <= 16 else { return nil }
+              let root = try? JSONSerialization.jsonObject(with: Data(text[start...end].utf8)) as? [String: Any] else {
+            return .init(story: nil, rejection: "badJSON")
+        }
+        guard let story = root["story"] as? [String: Any] else {
+            return .init(story: nil, rejection: "nullStory")
+        }
+        guard let sentences = story["sentences"] as? [[String: Any]], !sentences.isEmpty, sentences.count <= 16 else {
+            return .init(story: nil, rejection: "noSentences")
+        }
         let names = [packet.topic.title, packet.topic.creator, packet.topic.album, story["subject_name"] as? String ?? ""]
+            + (packet.topic.altTitles ?? []) + (packet.topic.altCreators ?? []) + (packet.topic.altAlbums ?? [])
             + (story["mentions"] as? [String] ?? [])
-        guard StoryNarrationLanguage.isChinese(sentences.compactMap { $0["text"] as? String }.joined(), names: names) else { return nil }
+        guard StoryNarrationLanguage.isChinese(sentences.compactMap { $0["text"] as? String }.joined(), names: names) else {
+            return .init(story: nil, rejection: "notChinese")
+        }
         let pageKeys = Dictionary(packet.sources.map { ($0.id, ResearchProofRules.matchKey($0.title + " " + $0.text)) }, uniquingKeysWith: { a, _ in a })
         let months = ["january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december"]
+        let englishNumbers: [(String, String)] = [
+            ("one", "1"), ("first", "1"), ("two", "2"), ("second", "2"), ("three", "3"), ("third", "3"),
+            ("four", "4"), ("fourth", "4"), ("five", "5"), ("fifth", "5"), ("six", "6"), ("sixth", "6"),
+            ("seven", "7"), ("seventh", "7"), ("eight", "8"), ("eighth", "8"), ("nine", "9"), ("ninth", "9"),
+            ("ten", "10"), ("tenth", "10"), ("eleven", "11"), ("twelve", "12"), ("twenty", "20")
+        ]
         func numbers(_ value: String) -> Set<String> {
             let value = value.precomposedStringWithCompatibilityMapping.lowercased()
             let regex = try! NSRegularExpression(pattern: #"[0-9]+(?:\.[0-9]+)?"#)
@@ -841,14 +980,38 @@ struct ResearchWriter: Sendable {
                 return trimmed.isEmpty ? "0" : trimmed
             })
             for (index, month) in months.enumerated() where value.contains(month) { found.insert(String(index + 1)) }
+            let spaced = " " + value.replacingOccurrences(of: #"[^\p{L}\p{N}]+"#, with: " ", options: .regularExpression) + " "
+            for (word, digit) in englishNumbers where spaced.contains(" " + word + " ") { found.insert(digit) }
             return found
         }
         var pageNumbers: [String: Set<String>] = [:]
-        var pieces: [String] = [], cited: [ResearchSource] = [], dropped = 0
-        for (index, sentence) in sentences.enumerated() {
-            guard let line = (sentence["text"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !line.isEmpty else { return nil }
+        var pieces: [String] = [], cited: [ResearchSource] = [], dropped = 0, voices = 0
+        var quotes: [StoryQuote] = []
+        var voiceAt = Set<Int>()
+        let topicNumberText = ([packet.topic.title, packet.topic.album] + (packet.topic.altTitles ?? []) + (packet.topic.altAlbums ?? [])).joined(separator: " ")
+        for sentence in sentences {
+            guard let raw = (sentence["text"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else {
+                return .init(story: nil, rejection: "emptySentence")
+            }
+            var line = StoryVoiceRules.strippingAnnouncement(raw)
+            if pieces.isEmpty { line = StoryVoiceRules.strippingLeadingDate(line) }
+            if line.isEmpty { continue }
             var pages: [ResearchSource] = [], supported = true
             let evidence = sentence["evidence"] as? [[String: Any]] ?? []
+            let lead = (sentence["paragraph"] as? Bool) == true && !pieces.isEmpty ? "\n\n" : ""
+            // 0.5.45 (anson 11-30, HOPICO): up to two sentences may speak to the reader — a hook or
+            // 「下次听到……」 — as long as they carry no fact of their own: no number, and no name or
+            // title the story has not already established from its sources.
+            if evidence.isEmpty, (sentence["voice"] as? Bool) == true {
+                // Only what the story itself established, plus the song's own names: a name the
+                // research found elsewhere is a new fact here (Bohemian A/B 11-30: 「Brian May在这边」).
+                let own = topicNumberText + " " + packet.topic.creator + " " + (packet.topic.altCreators ?? []).joined(separator: " ")
+                if voices < 2, StoryVoiceRules.isFactFree(line, established: pieces.joined() + " " + own) {
+                    voiceAt.insert(pieces.count); voices += 1; pieces.append(lead + line); continue
+                }
+                if dropped == 0 { dropped += 1; continue }
+                return .init(story: nil, rejection: "tooManyUnsupportedSentences")
+            }
             if evidence.isEmpty { supported = false }
             for item in evidence {
                 guard let quote = (item["quote"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), (4...400).contains(quote.count),
@@ -857,24 +1020,54 @@ struct ResearchWriter: Sendable {
                 pages.append(page)
             }
             if supported {
-                var allowed = numbers(packet.topic.title + " " + packet.topic.album)
+                var allowed = numbers(topicNumberText)
                 for page in pages {
                     if pageNumbers[page.id] == nil { pageNumbers[page.id] = numbers(page.title + " " + page.text) }
                     allowed.formUnion(pageNumbers[page.id] ?? [])
                 }
                 supported = numbers(line).isSubset(of: allowed)
             }
-            if supported { pieces.append(line); cited += pages }
-            else if index > 0, dropped == 0 { dropped += 1 }
-            else { return nil }
+            if supported {
+                pieces.append(lead + line); cited += pages
+                // A quoted original (0.5.48): kept only if it is really on a page this sentence cites
+                // (or any page read) and the line prints its Chinese translation in quotation marks.
+                if let raw = sentence["quote"] as? [String: Any],
+                   let quote = StoryQuoteRules.make(line: line, raw: raw, cited: pages, all: packet.sources, pageKeys: pageKeys) {
+                    quotes.append(quote)
+                }
+            }
+            else if dropped == 0 { dropped += 1 }
+            else { return .init(story: nil, rejection: "tooManyUnsupportedSentences") }
         }
+        // 0.5.47 (anson 12-01 「经常会就生硬的在最后说"在xxx的时候可以留意下xxx"」): a story ends on its
+        // own last fact, quote or result, never on a listening tip. Whether the model marked it as
+        // voice or cited a page for it, a closing 「下次听到……留意……」 is cut.
+        if let last = pieces.last, StoryVoiceRules.isListeningTip(last), pieces.count >= 3 {
+            if voiceAt.contains(pieces.count - 1) { voices = max(0, voices - 1) }
+            pieces.removeLast()
+        }
+        if let last = pieces.last, StoryVoiceRules.isSummaryEnding(last), pieces.count >= 4 {
+            if voiceAt.contains(pieces.count - 1) { voices = max(0, voices - 1) }
+            pieces.removeLast()
+        }
+        StoryVoiceRules.closeDanglingLead(&pieces)
+        // A long story that came back as one block (12-01 A/B: KICK BACK, 400 characters) is
+        // broken once, at the sentence boundary nearest its middle.
+        StoryVoiceRules.breakLongBlock(&pieces)
+        StoryVoiceRules.joinOneSentenceParagraphs(&pieces)
         let body = pieces.joined()
         let han = body.unicodeScalars.filter { (0x3400...0x9FFF).contains($0.value) }.count
         let forbidden = ["尚未核实", "未检索到", "可以继续探索", "这是前史并非本次幕后", "没有查到", "资料不足"]
-        guard pieces.count >= 2, han >= 55, body.count <= 900, !forbidden.contains(where: { body.contains($0) }) else { return nil }
+        guard pieces.count - voices >= 2, han >= 55, body.count <= 1000, !forbidden.contains(where: { body.contains($0) }) else {
+            return .init(story: nil, rejection: pieces.count - voices < 2 ? "fewerThanTwoSentences" : han < 55 ? "tooShort" : "forbiddenOrTooLong")
+        }
+        // A list of credits is not a story (0.5.44 wrote 《晴天》 as who played drums and bass).
+        if StoryVoiceRules.isCreditList(body) { return .init(story: nil, rejection: "creditList") }
         // The page cited most often is the story's source; ties keep the earliest.
         let counts = Dictionary(cited.map { ($0.id, 1) }, uniquingKeysWith: +)
-        guard let primary = cited.first(where: { counts[$0.id] == counts.values.max() }) else { return nil }
+        guard let primary = cited.first(where: { counts[$0.id] == counts.values.max() }) else {
+            return .init(story: nil, rejection: "noPrimarySource")
+        }
         let declared = story["subject"] as? String ?? "recording"
         var subject = ["recording", "music_work", "album", "artist", "work"].contains(declared) ? declared : "recording"
         if subject == "recording", ResearchProofRules.namesOtherVersion(body, currentTitle: packet.topic.title, album: packet.topic.album) {
@@ -885,7 +1078,9 @@ struct ResearchWriter: Sendable {
         if wider {
             let name = (story["subject_name"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             let key = ResearchProofRules.matchKey(name)
-            guard ["album", "artist", "work"].contains(declared), key.count >= 2, pageKeys.values.contains(where: { $0.contains(key) }) else { return nil }
+            guard ["album", "artist", "work"].contains(declared), key.count >= 2, pageKeys.values.contains(where: { $0.contains(key) }) else {
+                return .init(story: nil, rejection: "widerSubjectMissing")
+            }
             result["subject"] = declared; result["subject_name"] = name
             result.removeValue(forKey: "subject_ref")
         }
@@ -899,7 +1094,8 @@ struct ResearchWriter: Sendable {
         let mentions = (story["mentions"] as? [String] ?? []).map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
             .filter { $0.count >= 2 && body.contains($0) && !own.contains(ResearchMaterials.normalized($0)) && seenNames.insert($0).inserted }
         if !mentions.isEmpty { result["mentions"] = Array(mentions.prefix(16)) }
-        return result
+        if let shown = StoryQuoteRules.present(quotes, in: body) { result["quotes"] = shown.map(StoryQuoteRules.json) }
+        return .init(story: result, rejection: nil)
     }
 
     // MARK: 同门 (AHA-PLAN §3.2): the same work's other theme songs, at most two.

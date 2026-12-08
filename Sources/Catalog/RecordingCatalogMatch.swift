@@ -8,6 +8,21 @@ enum RecordingCatalogMatch {
     /// never an identity source, and the cover artist is never the composer.
     @MainActor static func source(_ work: Work, catalog: CatalogStore) -> Work {
         guard work.isMusicWork else { return work }
+        // Walking every edge is cheap once, not per crate tile per frame: memoized until the
+        // catalog changes (0.5.45 crash 11-30 18:10).
+        if sourceCacheRevision != catalog.revision || sourceCacheOwner !== catalog {
+            sourceCache.removeAll(keepingCapacity: true); sourceCacheRevision = catalog.revision; sourceCacheOwner = catalog
+        }
+        let cacheKey = work.id.rawValue + "\u{1}" + work.title + "\u{1}" + work.creator + "\u{1}" + (work.discovery?.canonicalTitle ?? "")
+        if let cached = sourceCache[cacheKey] { return cached }
+        let resolved = resolveSource(work, catalog: catalog)
+        sourceCache[cacheKey] = resolved
+        return resolved
+    }
+    @MainActor private static var sourceCache: [String: Work] = [:]
+    @MainActor private static var sourceCacheRevision = -1
+    @MainActor private static weak var sourceCacheOwner: CatalogStore?
+    @MainActor private static func resolveSource(_ work: Work, catalog: CatalogStore) -> Work {
         let id = catalog.canonicalID(for: work.id)
         var identity = work.discovery ?? .init(layer: work.kind == "乐章" ? .movement : .musicWork, canonicalTitle: work.title)
         var composers: [WorkID: String] = [:], recordings = Set<WorkID>()
@@ -42,9 +57,16 @@ enum RecordingCatalogMatch {
     /// long concerto title. These are user-selectable results, never aliases.
     static func query(for source: Work) -> String {
         let name = source.discovery?.canonicalTitle ?? source.title
-        let credit = source.discovery?.layer.isComposition == true ? source.discovery?.composer ?? source.creator : source.creator
+        // A piece someone sang is found by the singer: the store lists 我那覇美奈, not the writer
+        // 堀込高樹 (anson 12-02, 白く優しく). The composer stays for pieces with no known performer.
+        let credit = performers(source).first
+            ?? (source.discovery?.layer.isComposition == true ? source.discovery?.composer ?? source.creator : source.creator)
         let key = source.discovery.flatMap { $0.layer == .movement ? catalogueKeys($0.catalogue).first : nil }
         return (key ?? name) + " " + credit
+    }
+    static func performers(_ source: Work) -> [String] {
+        (source.discovery?.performers ?? "").components(separatedBy: CharacterSet(charactersIn: "、,/&，＆／;；"))
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
     }
     static func matchesCandidate(_ candidate: Work, source: Work) -> Bool {
         let names = [source.title, source.discovery?.canonicalTitle ?? ""] + (source.discovery?.aliases ?? [])
@@ -55,15 +77,17 @@ enum RecordingCatalogMatch {
         let expected = Set(catalogueKeys(identity.catalogue)), actual = Set(catalogueKeys(candidate.title))
         return !expected.isEmpty && !expected.isDisjoint(with: actual)
     }
+    nonisolated(unsafe) private static let catalogueExpression = try! NSRegularExpression(pattern: #"(?i)\b(RV|BWV|HWV|KV|K|D|WoO|Sz|BB|Wq)\.?\s*([0-9]+[a-z]?)\b"#)
+    nonisolated(unsafe) private static let movementExpression = try! NSRegularExpression(pattern: #"(?i)(?:^|[\s:.)])([IVX]{1,5}|[1-9][0-9]?)\s*[.、)]"#)
     static func catalogueKeys(_ text: String) -> [String] {
-        let expression = try! NSRegularExpression(pattern: #"(?i)\b(RV|BWV|HWV|KV|K|D|WoO|Sz|BB|Wq)\.?\s*([0-9]+[a-z]?)\b"#)
+        let expression = catalogueExpression
         return expression.matches(in: text, range: NSRange(text.startIndex..., in: text)).compactMap { match in
             guard let prefix = Range(match.range(at: 1), in: text), let number = Range(match.range(at: 2), in: text) else { return nil }
             return (text[prefix] + text[number]).lowercased()
         }
     }
     private static func movementNumber(_ text: String) -> Int? {
-        let expression = try! NSRegularExpression(pattern: #"(?i)(?:^|[\s:.)])([IVX]{1,5}|[1-9][0-9]?)\s*[.、)]"#)
+        let expression = movementExpression
         if let match = expression.matches(in: text, range: NSRange(text.startIndex..., in: text)).last,
            let range = Range(match.range(at: 1), in: text) {
             let token = String(text[range]).uppercased()

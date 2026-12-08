@@ -2,13 +2,19 @@ import Foundation
 
 /// A label describes the real path, not a fabricated direct relationship.
 enum DiscoveryPathPresentation {
+    private static let creationLabels: [(pattern: NSRegularExpression, label: String)] = [
+        (try! NSRegularExpression(pattern: #"(?i)オープニング|opening theme|片头曲|片頭曲"#), "片头曲出自"),
+        (try! NSRegularExpression(pattern: #"(?i)エンディング|ending theme|片尾曲"#), "片尾曲出自"),
+        (try! NSRegularExpression(pattern: #"(?i)挿入歌|插曲|insert(?:ion)? song"#), "插曲出自"),
+        (try! NSRegularExpression(pattern: #"(?i)主題歌|主题曲|主題曲|theme song|オープニングテーマ|エンディングテーマ"#), "主题曲出自"),
+        (try! NSRegularExpression(pattern: #"(?i)劇伴|サウンドトラック|soundtrack|配乐|\bBGM\b"#), "配乐出自"),
+    ]
     static func creationLabel(target: DiscoveryIdentity.Layer?, quote: String) -> String {
-        if quote.range(of: #"(?i)オープニング|opening theme|片头曲|片頭曲"#, options: .regularExpression) != nil { return "片头曲出自" }
-        if quote.range(of: #"(?i)エンディング|ending theme|片尾曲"#, options: .regularExpression) != nil { return "片尾曲出自" }
-        if quote.range(of: #"(?i)挿入歌|插曲|insert(?:ion)? song"#, options: .regularExpression) != nil { return "插曲出自" }
-        if quote.range(of: #"(?i)主題歌|主题曲|主題曲|theme song|オープニングテーマ|エンディングテーマ"#, options: .regularExpression) != nil { return "主题曲出自" }
-        if target == .game { return "原声出自" }
-        if quote.range(of: #"(?i)劇伴|サウンドトラック|soundtrack|配乐|\bBGM\b"#, options: .regularExpression) != nil { return "配乐出自" }
+        let range = NSRange(quote.startIndex..., in: quote)
+        for (pattern, label) in creationLabels {
+            if label == "配乐出自", target == .game { return "原声出自" }
+            if pattern.firstMatch(in: quote, range: range) != nil { return label }
+        }
         return "为此而作"
     }
     /// 同作 OP / ED / 插曲: another song made for the same show (AHA-PLAN §3.4).

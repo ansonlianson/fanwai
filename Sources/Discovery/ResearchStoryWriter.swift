@@ -48,7 +48,7 @@ enum ResearchStoryWriter {
         return """
         \(writing.prompt)
         只从给定subject_ref中选一个真实主体。可以讲音乐作品的创作经过，但不能写成这次现场录音幕后；当前对象若是影视/书也保持实际类型，不造同名乐曲。
-        写谁、为什么、具体怎么做，优先录音方法、分工、编曲取舍、实际制作经过；不写感受/评价/总结/任务旁白。只有发行或曲目信息就返回null。
+        从最反常的一个具体瞬间写起，讲清谁想做什么、怎么做的、结果留在歌里哪里；当事人自己说的感受可以转述，不编感受、不写空泛评价和任务旁白，不罗列署名。只有发行或曲目信息就返回null。
         有完整经过时250–400个汉字、材料少时100–200字，至少2句，专名保持原文。每句给source_id和8–160字逐字原文quote，须支持本句全部事实；不借别句的证据。新添年份、数字、人名不允许。
         输出JSON：{"subject_ref":"current或给定ref","sentences":[{"text":"一句简体中文","source_id":"T1","quote":"逐字证据"}]}；没有就{"story":null}。
         可选主体与名字：\(String(decoding: try encoder.encode(subjects), as: UTF8.self))

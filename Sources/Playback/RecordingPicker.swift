@@ -32,8 +32,33 @@ struct RecordingPicker: View {
                 else if known.isEmpty && candidates.isEmpty {
                     VStack(alignment: .leading, spacing: 12) {
                         Text("\(library.playbackPlatform.title) 里没有这首").foregroundStyle(.secondary)
+                        if let fallback = library.fallbackPlatform {
+                            Button {
+                                dismiss()
+                                library.listenOnFallback(work.id)
+                            } label: {
+                                Label(fallback.listenTitle, systemImage: "arrow.up.forward.app")
+                                    .font(.system(size: 13.5, weight: .medium))
+                                    .padding(.horizontal, 14).frame(minHeight: 38)
+                            }
+                            .buttonStyle(.plain)
+                            .foregroundStyle(ShopStyle.accent)
+                            .glassEffect(.regular.tint(ShopStyle.accent.opacity(0.18)).interactive(), in: .capsule)
+                            .accessibilityIdentifier("recording-picker-fallback")
+                        }
                         ElsewhereSearch(title: ElsewhereSearch.title(work), artist: work.creator)
                     }.listRowBackground(Color.clear)
+                }
+                if (!known.isEmpty || !candidates.isEmpty), let fallback = library.fallbackPlatform {
+                    Section("其他平台") {
+                        Button {
+                            dismiss()
+                            library.listenOnFallback(work.id)
+                        } label: {
+                            Label(fallback.listenTitle, systemImage: "arrow.up.forward.app")
+                        }
+                        .accessibilityIdentifier("recording-picker-fallback-secondary")
+                    }
                 }
             }
             .scrollContentBackground(.hidden).background(ShopNowPage.base)
@@ -91,32 +116,45 @@ struct ElsewhereSearch: View {
         SongTitlePresentation(work.discovery?.canonicalTitle ?? work.title, isSong: true).title
     }
     var query: String { [title, artist].filter { !$0.isEmpty }.joined(separator: " ") }
+    @Environment(Library.self) private var library
+    /// One button, one row (REQ-1130 设计稿②): copying lives in the menu, and QQ 音乐 / 网易云
+    /// open their own app with the name copied instead of a desktop web search.
     var body: some View {
-        HStack(spacing: 10) {
+        Menu {
             Button {
                 UIPasteboard.general.string = query
                 withAnimation(.easeOut(duration: 0.15)) { copied = true }
+                // A Menu's accessibility element is not refreshed with its label; say it instead.
+                AccessibilityNotification.Announcement("已复制歌名和歌手").post()
                 Task { @MainActor in try? await Task.sleep(for: .seconds(1.8)); withAnimation { copied = false } }
-            } label: {
-                Label(copied ? "已复制" : "复制歌名和歌手", systemImage: copied ? "checkmark" : "doc.on.doc").lineLimit(1)
+            } label: { Label("复制歌名和歌手", systemImage: "doc.on.doc") }
+                .accessibilityIdentifier("elsewhere-copy")
+            ForEach([PlaybackPlatform.netease, .qq], id: \.self) { platform in
+                Button(platform.title) { library.searchInApp(platform, query: query) }
             }
-            .buttonStyle(.plain).contentTransition(.opacity)
-            .font(.system(size: 13.5, weight: .medium)).padding(.horizontal, 14).frame(minHeight: 38).fixedSize()
-            .glassEffect(.regular.interactive(), in: .capsule)
-            .accessibilityIdentifier("elsewhere-copy")
-            Menu {
-                ForEach(Self.places(query)) { place in
-                    Button(place.title) { openURL(place.url) }
-                }
-            } label: {
-                Label("去别处搜", systemImage: "magnifyingglass").lineLimit(1)
-                    .font(.system(size: 13.5, weight: .medium)).padding(.horizontal, 14).frame(minHeight: 38).fixedSize()
-                    .glassEffect(.regular.interactive(), in: .capsule)
+            ForEach(Self.webPlaces(query)) { place in
+                Button(place.title) { openURL(place.url) }
             }
-            .buttonStyle(.plain)
-            .accessibilityIdentifier("elsewhere-search")
+        } label: {
+            Label(copied ? "已复制" : "去别处搜", systemImage: copied ? "checkmark" : "magnifyingglass").lineLimit(1)
+                .font(.system(size: 13.5, weight: .medium)).padding(.horizontal, 14).frame(minHeight: 38).fixedSize()
+                .glassEffect(.regular.interactive(), in: .capsule)
+                .contentTransition(.opacity)
         }
+        .buttonStyle(.plain)
         .foregroundStyle(ShopStyle.ink)
+        .accessibilityIdentifier("elsewhere-search")
+    }
+    static func webPlaces(_ query: String) -> [PageLink] {
+        func url(_ base: String, _ name: String) -> URL? {
+            var c = URLComponents(string: base); c?.queryItems = [.init(name: name, value: query)]; return c?.url
+        }
+        let path = query.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed.subtracting(CharacterSet(charactersIn: "/"))) ?? ""
+        return [
+            URL(string: "https://open.spotify.com/search/" + path).map { PageLink(title: "Spotify", url: $0, search: true) },
+            url("https://www.youtube.com/results", "search_query").map { PageLink(title: "YouTube", url: $0, search: true) },
+            url("https://search.bilibili.com/all", "keyword").map { PageLink(title: "哔哩哔哩", url: $0, search: true) },
+        ].compactMap { $0 }
     }
     static func places(_ query: String) -> [PageLink] {
         func url(_ base: String, _ name: String) -> URL? {

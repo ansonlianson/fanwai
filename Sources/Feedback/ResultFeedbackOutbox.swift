@@ -33,7 +33,7 @@ import Network
         file = directory?.appendingPathComponent("outbox.json")
         send = sender ?? Self.transmit
         if let file, FileManager.default.fileExists(atPath: file.path) {
-            do { state = try Self.decoder().decode(State.self, from: Data(contentsOf: file)) }
+            do { state = try ResultFeedbackPrivacy.loadQueue(State.self, from: file) }
             catch { readable = false } // Do not overwrite unreadable, unsent feedback.
         }
     }

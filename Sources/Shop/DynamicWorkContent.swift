@@ -60,9 +60,10 @@ struct DynamicWorkContent: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 26) {
-            if !id.work.isVideo && !id.work.isSong && !id.work.canFindCatalogVersion {
+            // Only music is kept (唱片墙, anson 12-02): an album or a piece without a playable version.
+            if (id.work.isAlbum || id.work.isMusicWork) && !id.work.canFindCatalogVersion {
                 Button { library.toggleSaved(id) } label: {
-                    Label(library.saved.contains(id) ? "已收藏" : ["电影", "电视剧", "演奏视频"].contains(id.work.kind) ? "想看" : ["书籍", "漫画", "文学作品"].contains(id.work.kind) ? "想读" : "收藏", systemImage: library.saved.contains(id) ? "checkmark" : "plus")
+                    Label(library.saved.contains(id) ? "已收藏" : "收藏", systemImage: library.saved.contains(id) ? "checkmark" : "plus")
                 }.buttonStyle(.glass).controlSize(.large)
             }
             if !stories.isEmpty {
@@ -74,7 +75,7 @@ struct DynamicWorkContent: View {
                 HStack {
                     Text("关联").font(.title2.bold()); Spacer()
                     if stories.isEmpty {
-                        NavigationLink(value: Route.connections(id)) { Label("关系图", systemImage: "point.3.connected.trianglepath.dotted") }.buttonStyle(.glass)
+                        NavigationLink(value: Route.connections(id)) { Label { Text(RelationBookletView.name) } icon: { TrailMark(size: 16) } }.buttonStyle(.glass)
                     }
                 }
                 ForEach(related) { edge in

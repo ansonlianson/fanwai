@@ -4,13 +4,33 @@ struct MapCamera: Codable, Equatable {
     var x: CGFloat = 0
     var y: CGFloat = 0
     var scale: CGFloat = 1
+    static let minScale: CGFloat = 0.3, maxScale: CGFloat = 2.2
     func project(_ p: CGPoint) -> CGPoint { CGPoint(x: x + p.x * scale, y: y + p.y * scale) }
     mutating func zoom(by factor: CGFloat, at p: CGPoint) {
-        let next = min(2.2, max(0.3, scale * factor))
+        let next = min(Self.maxScale, max(Self.minScale, scale * factor))
         let ratio = next / scale
         x = p.x - (p.x - x) * ratio
         y = p.y - (p.y - y) * ratio
         scale = next
+    }
+    /// Live pinch: past the limits the content still follows, with resistance (Photos / Maps);
+    /// `settled(at:)` springs it back when the fingers lift.
+    mutating func zoomResisting(by factor: CGFloat, at p: CGPoint) {
+        var wanted = scale * factor
+        if wanted > Self.maxScale { wanted = Self.maxScale + (wanted - Self.maxScale) * 0.25 }
+        if wanted < Self.minScale { wanted = Self.minScale - (Self.minScale - wanted) * 0.25 }
+        let next = min(Self.maxScale * 1.25, max(Self.minScale * 0.8, wanted))
+        let ratio = next / scale
+        x = p.x - (p.x - x) * ratio
+        y = p.y - (p.y - y) * ratio
+        scale = next
+    }
+    func settled(at p: CGPoint) -> MapCamera {
+        var copy = self
+        let target = min(Self.maxScale, max(Self.minScale, scale))
+        guard target != scale else { return copy }
+        copy.zoom(by: target / scale, at: p)
+        return copy
     }
 }
 
@@ -195,6 +215,26 @@ struct RelationMapModel: Codable, Equatable {
         focus = id
         if visits.last != id { visits.append(id) }
     }
+    /// Relation map v2 (0.5.45): the reader walks from the focus to one of its direct neighbors.
+    /// Going back up the path only moves the focus. A work already on the trail but reached from
+    /// somewhere else is re-hung under the current focus, so the breadcrumb and the gold line
+    /// always show the way the reader actually came.
+    mutating func walk(to id: String, from: String, label: String) {
+        guard nodes[from] != nil, id != from else { return }
+        if id == root || path(to: from).contains(id) { setFocus(id); return }
+        if let node = nodes[id] {
+            if node.via != from {
+                nodes[id] = Node(id: id, position: node.position, via: from, label: label, expanded: node.expanded)
+            }
+        } else {
+            nodes[id] = Node(id: id, position: nodes[from]?.position ?? .zero, via: from, label: label)
+            order.append(id)
+        }
+        if !edges.contains(where: { $0.connects(from, id) }) {
+            edges.append(Edge(from: from, to: id, label: label, meet: false))
+        }
+        setFocus(id)
+    }
     var focusNeighborhood: [String] {
         [focus] + order.filter { nodes[$0]?.via == focus } + (nodes[focus]?.via.map { [$0] } ?? [])
     }
@@ -243,8 +283,12 @@ struct RelationMapModel: Codable, Equatable {
         freezeSelection(id, graph: graph)
         let relations = pendingRelations(id, graph: graph)
         nodes[id]?.expanded = true
-        let fresh = relations.filter { nodes[$0.to] == nil }
-        let meets = relations.filter { nodes[$0.to] != nil }
+        var placed = Set(order)
+        var fresh: [SeedGraph.Relation] = [], meets: [SeedGraph.Relation] = []
+        for relation in relations {
+            if placed.insert(relation.to).inserted { fresh.append(relation) }
+            else { meets.append(relation) }
+        }
         let parent = node.via.flatMap { nodes[$0] }
         let base = parent.map { atan2(node.position.y-$0.position.y, node.position.x-$0.position.x) } ?? -.pi/2
         let count = fresh.count
@@ -258,24 +302,33 @@ struct RelationMapModel: Codable, Equatable {
             order.append(edge.to)
             targets[edge.to] = CGPoint(x: node.position.x+cos(angle)*radius, y: node.position.y+sin(angle)*radius)
         }
-        for _ in 0..<260 {
-            for edge in fresh {
-                let aID = edge.to
-                for bID in order where bID != aID {
-                    var a = targets[aID]!
-                    let b = targets[bID] ?? nodes[bID]!.position
-                    let dx = a.x-b.x, dy = a.y-b.y
-                    let d = max(hypot(dx, dy*1.2), 1e-9)
-                    if d < 138 {
-                        let f = (138-d)/d * (targets[bID] != nil ? 0.5 : 1)
-                        a.x += dx*f*0.5; a.y += dy*f*0.5; targets[aID] = a
+        // Old nodes are fixed anchors. Use contiguous points inside the 260 passes;
+        // preserve the authored visit order and all floating point operations.
+        if !fresh.isEmpty {
+            let firstNew = order.count - fresh.count
+            var points = order.map { targets[$0] ?? nodes[$0]!.position }
+            for _ in 0..<260 {
+                for index in firstNew..<points.count {
+                    var a = points[index]
+                    for other in points.indices where other != index {
+                        let b = points[other]
+                        let dx = a.x - b.x, dy = a.y - b.y
+                        let distance = max(hypot(dx, dy * 1.2), 1e-9)
+                        if distance < 138 {
+                            let force = (138 - distance) / distance * (other >= firstNew ? 0.5 : 1)
+                            a.x += dx * force * 0.5
+                            a.y += dy * force * 0.5
+                        }
                     }
+                    let dx = a.x - node.position.x, dy = a.y - node.position.y
+                    let distance = max(hypot(dx, dy), 1e-9)
+                    let force = (radius - distance) / distance * 0.03
+                    a.x += dx * force
+                    a.y += dy * force
+                    points[index] = a
                 }
-                var a = targets[aID]!
-                let dx = a.x-node.position.x, dy = a.y-node.position.y
-                let d = max(hypot(dx, dy), 1e-9), f = (radius-d)/d*0.03
-                a.x += dx*f; a.y += dy*f; targets[aID] = a
             }
+            for index in firstNew..<points.count { targets[order[index]] = points[index] }
         }
         func crowded(_ id: String, _ p: CGPoint) -> Bool {
             order.contains { other in
@@ -321,6 +374,9 @@ struct RelationMapModel: Codable, Equatable {
     let defaults: UserDefaults
     private let trailKeyPrefix: String
     private let dateKeyPrefix: String
+    private var lastSaved: [String: RelationMapModel] = [:]
+    private var pendingSaveTasks: [String: Task<Void, Never>] = [:]
+    private static let encodeQueue = DispatchQueue(label: "xyz.fanwai.relationTrailStore", qos: .utility)
     /// An empty namespace selects established trails; review keys live outside
     /// that prefix so an old binary cannot enumerate them as normal history.
     init(defaults: UserDefaults? = nil, cacheNamespace: String? = nil) {
@@ -333,13 +389,40 @@ struct RelationMapModel: Codable, Equatable {
     }
     func load(root: String) -> RelationMapModel? {
         guard let data = defaults.data(forKey: trailKeyPrefix + root) else { return nil }
-        return try? JSONDecoder().decode(RelationMapModel.self, from: data)
+        let decoded = try? JSONDecoder().decode(RelationMapModel.self, from: data)
+        if let decoded { lastSaved[root] = decoded }
+        return decoded
     }
     func save(_ state: RelationMapModel) {
-        guard load(root: state.root) != state else { return }
+        pendingSaveTasks[state.root]?.cancel()
+        pendingSaveTasks[state.root] = nil
+        if let cached = lastSaved[state.root], cached == state { return }
+        if lastSaved[state.root] == nil, load(root: state.root) == state { return }
+        lastSaved[state.root] = state
         if let data = try? JSONEncoder().encode(state) {
             defaults.set(data, forKey: trailKeyPrefix + state.root)
             defaults.set(Date(), forKey: dateKeyPrefix + state.root)
+        }
+    }
+    /// Debounced background encode for live map interactions; avoids main-thread JSON churn during pan/zoom/tap.
+    func scheduleSave(_ state: RelationMapModel) {
+        if lastSaved[state.root] == state { return }
+        pendingSaveTasks[state.root]?.cancel()
+        let key = trailKeyPrefix + state.root
+        let dateKey = dateKeyPrefix + state.root
+        let storeDefaults = defaults
+        pendingSaveTasks[state.root] = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .milliseconds(900))
+            guard !Task.isCancelled, let self, self.lastSaved[state.root] != state else { return }
+            self.lastSaved[state.root] = state
+            let snapshot = state
+            let encoded: Data? = await withCheckedContinuation { continuation in
+                Self.encodeQueue.async { continuation.resume(returning: try? JSONEncoder().encode(snapshot)) }
+            }
+            guard let encoded else { return }
+            storeDefaults.set(encoded, forKey: key)
+            storeDefaults.set(Date(), forKey: dateKey)
+            self.pendingSaveTasks[state.root] = nil
         }
     }
     /// The pages that have a saved trail, without decoding the trails.

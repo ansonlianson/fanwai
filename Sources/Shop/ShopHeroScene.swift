@@ -11,41 +11,73 @@ struct ShopHeroScene: View {
     let r: CGFloat
     let showsPlaying: Bool
     let reduceMotion: Bool
+    var isReading: Bool = false
+    var isTabActive: Bool = true
+    /// The record standing next to it on the shelf (the one played before), cut by the screen's edge.
+    var neighbor: (SeedGraph.Entity, WorkID)? = nil
     @State private var light: Double = 0
     @State private var discOut = false
-    @State private var lampTask: Task<Void, Never>?
     @State private var cover = ArtworkPresentation()
 
     var body: some View {
         scene
-            .onAppear { light = showsPlaying ? 1 : 0; discOut = showsPlaying }
+            .onAppear { light = showsPlaying ? 1 : 0.3; discOut = showsPlaying }
             .onChange(of: showsPlaying) { _, on in switchLamp(on) }
-            .onDisappear { lampTask?.cancel() }
     }
 
     /// Layer order is fixed: wall → record → sleeve → ledge lip. Each layer has
     /// an unlit and a lit rendering, so the record stays behind the sleeve.
-    /// While the lamp is on it also lights what a real spot would (ShopLampLight): a sheen on the
-    /// vinyl under the sleeve, a glint on the sleeve, dust in the air in front of everything.
+    /// Both stacks stay mounted (0.5.52, anson 12-01 「封面跟黑胶还是会有闪现跟露出层级」): a stack mounted at
+    /// the tap had no cover yet, so its sleeve was see-through and the record showed through it, and the
+    /// unlit stack used to drop out the moment `light` was set, mid-fade. Only opacity changes now; the
+    /// unlit stack is hidden (not drawn) once the lamp has settled fully on.
     @ViewBuilder private var scene: some View {
         if heroPart == "lp" {
             let tuck = discOut ? 0 : -74 * r
-            let lp = ShopPlates.shared.main("lp")
-            let follows = showsPlaying && !reduceMotion
             ZStack(alignment: .topLeading) {
-                bgLayer("lp_paused")
-                bgLayer("lp").opacity(light)
-                slotLayer("lp_paused", "disc").offset(x: tuck)
-                slotLayer("lp", "disc").opacity(light).offset(x: tuck)
-                if let disc = lp?.slots["disc"] {
-                    LampVinylSheen(disc: disc, k: k, light: light, shift: tuck, follows: follows).lampTilt(follows)
+                // Existing 0.5.58 wall artwork.
+                Image(uiImage: ShopPlates.shared.image("wall", "now-pbr.jpg"))
+                    .resizable().interpolation(.high).scaledToFill()
+                    .frame(width: ShopPlates.plateWidth * k, height: 990 * k, alignment: .top)
+                    .clipped()
+                    .opacity(0.84 + 0.16 * light)
+                    .accessibilityHidden(true)
+                if let neighbor {
+                    WallSleeve(entity: neighbor.0, workID: neighbor.1, size: 624 * k)
+                        .brightness(-0.08)
+                        .overlay {
+                            LinearGradient(colors: [.white.opacity(0.10), .black.opacity(0.14), .black.opacity(0.36)],
+                                           startPoint: .leading, endPoint: .trailing)
+                        }
+                        .background {
+                            Rectangle().fill(Color.black.opacity(0.6))
+                                .shadow(color: .black.opacity(0.68), radius: 9, x: -4, y: 6)
+                        }
+                        .offset(x: 1150 * k, y: 262 * k).allowsHitTesting(false).accessibilityHidden(true)
                 }
-                slotLayer("lp_paused", "hero")
+                slotLayer("lp_paused", "disc").opacity(1).offset(x: tuck)
+                slotLayer("lp", "disc").opacity(light).offset(x: tuck)
+                slotLayer("lp_paused", "hero").opacity(1)
                 slotLayer("lp", "hero").opacity(light)
-                if let hero = lp?.slots["hero"] { LampSleeveGlint(hero: hero, k: k, light: light, follows: follows) }
-                frontLayer("lp_paused")
-                frontLayer("lp").opacity(light)
-                if !reduceMotion { LampDust(k: k, light: light, running: showsPlaying) }
+                // Subtle groove contact shadow right where sleeves tuck behind the wooden retaining lip (plate_y = 854).
+                LinearGradient(colors: [.clear, Color.black.opacity(0.42)], startPoint: .top, endPoint: .bottom)
+                    .frame(width: ShopPlates.plateWidth * k, height: 14 * k)
+                    .offset(y: 842 * k)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+                // Keep the existing ledge artwork; align its top and physical thickness with the wall view.
+                ZStack(alignment: .topLeading) {
+                    LinearGradient(colors: [Color.black.opacity(0.66), Color.black.opacity(0.24), .clear],
+                                   startPoint: .top, endPoint: .bottom)
+                        .frame(width: ShopPlates.plateWidth * k, height: 54 * k)
+                        .offset(y: 52 * k)
+                    Image(uiImage: ShopPlates.shared.image("wall", "ledge-pbr.jpg"))
+                        .resizable().interpolation(.high)
+                        .frame(width: ShopPlates.plateWidth * k, height: 54 * k)
+                }
+                .offset(y: 854 * k)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
             }
         } else {
             ZStack(alignment: .topLeading) {
@@ -59,29 +91,11 @@ struct ShopHeroScene: View {
     /// Playing warms the lamp before drawing the record out. Pausing returns
     /// the record before the lamp dims, preserving the existing staged timing.
     private func switchLamp(_ on: Bool) {
-        lampTask?.cancel()
-        guard !reduceMotion else {
-            withAnimation(.easeInOut(duration: 0.2)) { light = on ? 1 : 0; discOut = on }
-            return
+        withAnimation(reduceMotion ? nil : Animation.easeOut(duration: on ? 0.35 : 0.6).delay(on ? 0 : 0.1)) {
+            light = on ? 1 : 0.3
         }
-        lampTask = Task { @MainActor in
-            if on {
-                withAnimation(.timingCurve(0.55, 0, 0.9, 0.35, duration: 0.16)) { light = 0.62 }
-                try? await Task.sleep(for: .milliseconds(160))
-                guard !Task.isCancelled else { return }
-                withAnimation(.timingCurve(0.2, 0.7, 0.3, 1, duration: 0.42)) { light = 1 }
-                try? await Task.sleep(for: .milliseconds(180))
-                guard !Task.isCancelled else { return }
-                withAnimation(.spring(response: 0.75, dampingFraction: 0.85)) { discOut = true }
-            } else {
-                withAnimation(.spring(response: 0.55, dampingFraction: 0.92)) { discOut = false }
-                try? await Task.sleep(for: .milliseconds(360))
-                guard !Task.isCancelled else { return }
-                withAnimation(.easeOut(duration: 0.1)) { light = 0.3 }
-                try? await Task.sleep(for: .milliseconds(100))
-                guard !Task.isCancelled else { return }
-                withAnimation(.timingCurve(0.1, 0.6, 0.3, 1, duration: 0.9)) { light = 0 }
-            }
+        withAnimation(reduceMotion ? nil : Animation.spring(response: on ? 0.75 : 0.55, dampingFraction: on ? 0.85 : 0.92).delay(on ? 0.35 : 0)) {
+            discOut = on
         }
     }
 
@@ -103,7 +117,8 @@ struct ShopHeroScene: View {
             ZStack(alignment: .topLeading) {
                 if let quad = manifest.quadPoints {
                     ShopOnQuad(quad: quad.map { CGPoint(x: $0.x * k, y: $0.y * k) }) { _ in
-                        ShopCover(artwork: heroEntity.artworkAsset, title: heroEntity.title, workID: catalogID, sharedPresentation: cover)
+                        ShopCover(artwork: heroEntity.artworkAsset, title: heroEntity.title, workID: catalogID,
+                                  face: slot == "disc" ? PrintedFace(kind: .label, title: heroEntity.title) : nil, sharedPresentation: cover)
                             .clipShape(slot == "disc" ? AnyShape(Circle()) : AnyShape(Rectangle()))
                     }
                 }

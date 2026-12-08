@@ -1,36 +1,46 @@
-import BackgroundTasks
 import Combine
 import UIKit
 
-/// A system-owned continued-processing Live Activity, not a second custom
-/// widget. Ordinary ActivityKit alone would not keep a network request alive.
+/// R3 (anson 12-01 「R3」, REQ-1201): the island is 番外's own Live Activity (`DiscoveryIsland`).
+/// Leaving 番外 mid-lookup keeps the lookup running on the ordinary background allowance (about
+/// 30 s); if that runs out first, the island says 「回到番外继续」 and opening 番外 continues the
+/// lookup. Nearly every lookup takes 15–40 s (server counts, 12-01), so most finish after leaving.
+/// The system continued-processing presentation is no longer requested: 番外 cannot style it and
+/// it would put a second activity beside ours.
 @MainActor
 final class DiscoveryBackground {
     static let shared = DiscoveryBackground()
     private var intentOwned: Set<String> = []
     private var foregroundJobs: [String: DiscoveryJob] = [:]
-    private var resignObserver: AnyCancellable?
+    private var observers: [AnyCancellable] = []
     private let completionFeedback: @MainActor () -> Void
     private let applicationState: @MainActor () -> UIApplication.State
+    private let timeRemaining: @MainActor () -> TimeInterval
+    let island: DiscoveryIsland
     private var callbacks: [String: @MainActor () -> Void] = [:]
     private var statuses: [String: @MainActor (String) -> Void] = [:]
-    private var units: [String: Int64] = [:]
-    private var requestID: String?
-    private var continued: BGContinuedProcessingTask?
+    private var leftForegroundDuringLookup = false
     private var grace: UIBackgroundTaskIdentifier = .invalid
+    private var watchdog: Task<Void, Never>?
+    private var holding = 0
+    /// What happened to the last lookup's background time: foreground-running · background-grace ·
+    /// saving-locally · paused.
     private(set) var lastSubmission = "not-requested"
+    /// Pause this many seconds before iOS would suspend 番外, so the island can still say so.
+    static let pauseMargin: TimeInterval = 6
 
     init(applicationState: @escaping @MainActor () -> UIApplication.State = { UIApplication.shared.applicationState },
+         timeRemaining: @escaping @MainActor () -> TimeInterval = { UIApplication.shared.backgroundTimeRemaining },
+         island: DiscoveryIsland? = nil,
          completionFeedback: (@MainActor () -> Void)? = nil) {
         self.applicationState = applicationState
-        let impact = UIImpactFeedbackGenerator(style: .soft)
-        self.completionFeedback = completionFeedback ?? { impact.impactOccurred(intensity: 0.3) }
-        // willResignActive arrives before the app backgrounds. Continuous task
-        // requests must still be created and submitted from foreground.
-        resignObserver = NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification)
-            .sink { [weak self] _ in
-                MainActor.assumeIsolated { self?.prepareForBackground() }
-            }
+        self.timeRemaining = timeRemaining
+        self.island = island ?? .shared
+        self.completionFeedback = completionFeedback ?? { NeedleDropFeedback.shared.play() }
+        observers.append(NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification)
+            .sink { [weak self] _ in MainActor.assumeIsolated { self?.prepareForBackground() } })
+        observers.append(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)
+            .sink { [weak self] _ in MainActor.assumeIsolated { self?.cameForward() } })
     }
 
     /// Reserve before performBackgroundTask starts. Existing App work keeps its
@@ -42,132 +52,157 @@ final class DiscoveryBackground {
     func releaseIntent(_ id: String) { intentOwned.remove(id) }
     func hasApplicationJob(_ id: String) -> Bool { callbacks[id] != nil }
 
-    func begin(_ job: DiscoveryJob, status: @escaping @MainActor (String) -> Void,
+    /// `card` is given for the lookup the reader asked for (not for cards looked up ahead): only that
+    /// one gets the island.
+    func begin(_ job: DiscoveryJob, card: DiscoveryIsland.Card? = nil, status: @escaping @MainActor (String) -> Void,
                interrupt: @escaping @MainActor () -> Void) {
         if intentOwned.contains(job.subjectID) {
             status("intent-running")
             return
         }
         foregroundJobs[job.subjectID] = job
-        callbacks[job.subjectID] = interrupt; units[job.subjectID] = 0
+        callbacks[job.subjectID] = interrupt
         statuses[job.subjectID] = status
-        if let continued { continued.progress.totalUnitCount += 20; update(job); return }
-        guard requestID == nil else { return }
+        // A Live Activity can be started only while 番外 is in front; the system keeps it out of the
+        // island until the reader leaves, then moves it there with its own animation.
+        if let card, applicationState() == .active { island.start(job, card: card) }
         guard applicationState() == .active else { prepareForBackground(); return }
-        // Avoid the system completion alert while the user is watching results.
-        // Native continued processing is armed only if the user leaves the app.
         lastSubmission = "foreground-running"
         status("foreground-running")
     }
 
-    func prepareForBackground() {
-        guard requestID == nil, continued == nil,
-              let job = foregroundJobs.values.first else { return }
-        guard applicationState() != .background else { beginGrace(); return }
-        let identifier = (Bundle.main.bundleIdentifier ?? "xyz.fanwai.app") + ".discovery." + UUID().uuidString
-        let registered = BGTaskScheduler.shared.register(forTaskWithIdentifier: identifier, using: .main) { [weak self] task in
-            guard let task = task as? BGContinuedProcessingTask else { task.setTaskCompleted(success: false); return }
-            Task { @MainActor [weak self] in
-                guard let self, self.requestID == identifier, !self.callbacks.isEmpty else { task.setTaskCompleted(success: true); return }
-                self.continued = task
-                self.statuses.values.forEach { $0("native-running") }
-                task.progress.totalUnitCount = Int64(self.units.count * 20)
-                task.progress.completedUnitCount = self.units.values.reduce(0, +)
-                task.expirationHandler = { [weak self] in Task { @MainActor in self?.expire() } }
-                self.endGrace()
-            }
-        }
-        guard registered else { lastSubmission = "registration-failed"; statuses.values.forEach { $0("grace-registration-failed") }; beginGrace(); return }
-        let text = Self.running(job)
-        let request = BGContinuedProcessingTaskRequest(identifier: identifier, title: text.title, subtitle: text.subtitle)
-        request.strategy = .fail
-        requestID = identifier
-        // Cover the short gap before the scheduler calls the handler.
-        beginGrace()
-        Task { @MainActor [weak self] in
-            do {
-                try await BGTaskScheduler.shared.submitTaskRequest(request)
-                if self?.requestID == identifier {
-                    self?.lastSubmission = "submitted"
-                    if self?.continued == nil { self?.statuses.values.forEach { $0("submitted") } }
-                }
-            } catch {
-                guard self?.requestID == identifier else { return }
-                self?.requestID = nil; self?.lastSubmission = "submission-failed"
-                self?.statuses.values.forEach { $0("grace-submission-failed") }
-            }
-        }
-    }
     func update(_ job: DiscoveryJob) {
         guard callbacks[job.subjectID] != nil else { return }
         foregroundJobs[job.subjectID] = job
-        units[job.subjectID] = Int64(job.units)
-        continued?.progress.totalUnitCount = Int64(units.count * 20)
-        continued?.progress.completedUnitCount = units.values.reduce(0, +)
-        let text = Self.running(job)
-        continued?.updateTitle(text.title, subtitle: text.subtitle)
+        island.update(job)
     }
 
-    /// The words on the system's island and Lock Screen (2026-11-16 anson chose ISLAND A): what is
-    /// being looked for, then the step really taken. The system draws it with the app icon, the record.
-    static func running(_ job: DiscoveryJob) -> (title: String, subtitle: String) {
-        let title = "查《" + short(job.title) + "》背后的作品"
-        let subtitle: String
-        switch job.phase {
-        case .searching:
-            let searched = job.searches ?? 0, read = job.pages.count
-            let steps = [searched > 0 ? "搜了 \(searched) 次" : nil, read > 0 ? "读到第 \(read) 页" : nil].compactMap { $0 }
-            subtitle = steps.isEmpty ? "在找资料" : steps.joined(separator: " · ")
-        case .received:
-            subtitle = job.receivedCount.map { "找到 \($0) 个名字，逐个核对" } ?? "资料到了，逐个核对"
-        case .checking:
-            subtitle = job.lastEvent.replacingOccurrences(of: "　", with: " ")
-        case .saving:
-            subtitle = "快好了"
-        default:
-            subtitle = job.requestSent ? "在找资料" : "正在连上资料"
+    func prepareForBackground() {
+        guard !foregroundJobs.isEmpty else { return }
+        leftForegroundDuringLookup = true
+        // Both saving paths have already finished their network work. Only committing the
+        // result to disk remains; a short UIKit assertion covers those writes quietly.
+        if foregroundJobs.values.allSatisfy({ $0.phase == .saving }) {
+            lastSubmission = "saving-locally"
+            statuses.values.forEach { $0("saving-locally") }
+        } else {
+            lastSubmission = "background-grace"
+            statuses.values.forEach { $0("background-grace") }
+            SystemEntryLog.note("island: left mid-lookup")
         }
-        return (title, subtitle)
+        beginGrace()
+    }
+
+    /// The words on the island for a job (kept for callers that describe a running lookup).
+    static func running(_ job: DiscoveryJob) -> (title: String, subtitle: String) {
+        ("查《" + short(job.title) + "》背后的作品", DiscoveryIsland.step(job))
     }
     static func done(_ title: String, leads: Int, story: Bool) -> (title: String, subtitle: String) {
-        return ("《" + short(title) + "》查好了", "打开番外查看")
+        ("《" + short(title) + "》查好了", "打开番外查看")
     }
     static func short(_ title: String) -> String { title.count <= 12 ? title : String(title.prefix(11)) + "…" }
-    func finish(_ id: String, title: String, summary: String, success: Bool, interrupted: Bool = false, doneTitle: String? = nil) {
+
+    func finish(_ id: String, title: String, summary: String, success: Bool, interrupted: Bool = false,
+                doneTitle: String? = nil, teaser: String? = nil, found: Int = 0) {
         guard callbacks[id] != nil else { return }
         callbacks[id] = nil
         foregroundJobs[id] = nil
-        if success { units[id] = 20 }
         statuses[id] = nil
-        continued?.progress.completedUnitCount = units.values.reduce(0, +)
+        let inFront = applicationState() == .active
+        if island.isShowing(id) {
+            if success {
+                island.saved(id, teaser: teaser, found: found)
+                // In 番外 the reader sees the result itself; outside, the island shows the brass check
+                // for a moment and the Lock Screen keeps the card for 15 minutes.
+                if inFront { island.end(id) } else { holdThenEnd(id) }
+            } else {
+                island.failed(id, stopped: interrupted)
+                if inFront { island.end(id) } else { holdThenEnd(id, seconds: 2) }
+            }
+        }
         guard callbacks.isEmpty else { return }
-        if success, applicationState() == .active, requestID == nil, continued == nil {
+        // The needle-drop haptic is for a reader who stayed and watched.
+        if success, inFront, !leftForegroundDuringLookup {
             completionFeedback()
         }
-        continued?.updateTitle(doneTitle ?? ("《" + Self.short(title) + "》" + (success ? "查好了" : interrupted ? "查到一半停了" : "没连上")), subtitle: summary)
-        continued?.setTaskCompleted(success: success)
-        if continued == nil, let requestID { BGTaskScheduler.shared.cancel(taskRequestWithIdentifier: requestID) }
-        continued = nil; requestID = nil; units.removeAll(); endGrace()
+        leftForegroundDuringLookup = false
+        if holding == 0 { endGrace() }
     }
+
+    /// 番外 came forward: settled activities go, and a lookup still running needs no background time.
+    private func cameForward() {
+        island.endSettled(keeping: Set(callbacks.keys))
+        if holding == 0 { endGrace() }
+    }
+
+    private func holdThenEnd(_ id: String, seconds: TimeInterval = 8) {
+        holding += 1
+        beginGrace()
+        let wait = max(0, min(seconds, timeRemaining() - Self.pauseMargin))
+        Task { [weak self] in
+            try? await Task.sleep(for: .seconds(wait))
+            guard let self else { return }
+            await self.island.end(id, after: 15 * 60)?.value
+            self.holding -= 1
+            if self.holding == 0, self.callbacks.isEmpty { self.endGrace() }
+        }
+    }
+
     private func beginGrace() {
         guard grace == .invalid else { return }
-        grace = UIApplication.shared.beginBackgroundTask(withName: "片外查找") { [weak self] in
-            Task { @MainActor in
-                if self?.continued == nil, self?.grace != .invalid { self?.expire() }
+        grace = UIApplication.shared.beginBackgroundTask(withName: "番外查找") { [weak self] in
+            MainActor.assumeIsolated { self?.expire() }
+        }
+        watchdog?.cancel()
+        watchdog = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(1))
+                guard let self, self.grace != .invalid else { return }
+                guard self.applicationState() == .background, !self.callbacks.isEmpty else { continue }
+                if self.timeRemaining() < Self.pauseMargin { await self.pause(); return }
             }
         }
     }
     private func endGrace() {
+        watchdog?.cancel(); watchdog = nil
         guard grace != .invalid else { return }
         UIApplication.shared.endBackgroundTask(grace); grace = .invalid
     }
+
+    /// Background time is nearly gone: say so on the island first, then stop the work cleanly so
+    /// it can continue when 番外 is opened.
+    func pause() async {
+        let ids = Array(callbacks.keys)
+        lastSubmission = "paused"
+        statuses.values.forEach { $0("paused") }
+        for id in ids { await island.paused(id) }
+        stopAll()
+    }
+    /// The reader left 番外 while this lookup was running, so a failure now is one they never saw.
+    func isAway(_ id: String) -> Bool { callbacks[id] != nil && applicationState() != .active }
+    /// One lookup lost the network while the reader was away (a suspended app's connections drop,
+    /// a VPN reconnects): it keeps the same promise as running out of time — 「回到番外继续」.
+    func pause(_ id: String) async {
+        guard callbacks[id] != nil else { return }
+        callbacks[id] = nil; foregroundJobs[id] = nil; statuses[id] = nil
+        SystemEntryLog.note("island: network lost while away")
+        await island.paused(id)
+        guard callbacks.isEmpty else { return }
+        leftForegroundDuringLookup = false
+        if holding == 0 { endGrace() }
+    }
+    /// The system took the time back without warning.
     private func expire() {
+        lastSubmission = "paused"
+        statuses.values.forEach { $0("paused") }
+        for id in callbacks.keys { Task { await island.paused(id) } }
+        stopAll()
+    }
+    private func stopAll() {
         let pending = Array(callbacks.values)
-        statuses.values.forEach { $0("interrupted") }; statuses.removeAll()
-        callbacks.removeAll(); foregroundJobs.removeAll(); units.removeAll()
-        continued?.setTaskCompleted(success: false); continued = nil
-        if let requestID { BGTaskScheduler.shared.cancel(taskRequestWithIdentifier: requestID) }
-        requestID = nil; endGrace()
+        statuses.removeAll(); callbacks.removeAll(); foregroundJobs.removeAll()
+        leftForegroundDuringLookup = false
         pending.forEach { $0() }
+        if holding == 0 { endGrace() }
     }
 }

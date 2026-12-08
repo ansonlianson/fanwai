@@ -82,6 +82,17 @@ type FeedbackDiagnostic struct {
 	Facts          int       `json:"facts"`
 	HasStory       bool      `json:"hasStory"`
 }
+// FeedbackTrace is what the lookup searched and read (0.5.45): queries, pages, drop reasons.
+type FeedbackTrace struct {
+	Queries            []string       `json:"queries"`
+	FetchedURLs        []string       `json:"fetchedURLs"`
+	SelectedSourceURLs []string       `json:"selectedSourceURLs"`
+	StoryOutcome       string         `json:"storyOutcome"`
+	StoryRejection     string         `json:"storyRejection"`
+	RelationRejections map[string]int `json:"relationRejections"`
+	Stage2Anchor       string         `json:"stage2Anchor"`
+	EstimatedCostCNY   float64        `json:"estimatedCostCNY"`
+}
 type FeedbackSnapshot struct {
 	CapturedAt       time.Time           `json:"capturedAt"`
 	Subject          FeedbackWork        `json:"subject"`
@@ -91,6 +102,8 @@ type FeedbackSnapshot struct {
 	App              FeedbackApp         `json:"app"`
 	Platform         string              `json:"platform"`
 	Diagnostic       *FeedbackDiagnostic `json:"diagnostic,omitempty"`
+	Trace            *FeedbackTrace      `json:"trace,omitempty"`
+	SystemLog        []string            `json:"systemLog,omitempty"`
 	ContentTruncated bool                `json:"contentTruncated"`
 }
 type FeedbackSubmission struct {
@@ -130,7 +143,7 @@ type feedbackStore struct {
 }
 
 var feedbackUUID = regexp.MustCompile(`(?i)^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$`)
-var feedbackSecret = regexp.MustCompile(`(?i)\b(?:sk-[a-z0-9_-]{8,}|bearer\s+[a-z0-9._~+/-]{8,}|fw_[a-z0-9_-]{12,})`)
+var feedbackSecret = regexp.MustCompile(`(?i)fw[tsd]_[a-f0-9]{48,}|\b(?:sk-[a-z0-9_-]{8,}|bearer\s+[a-z0-9._~+/-]{8,}|fw_[a-z0-9_-]{12,})`)
 var feedbackEmail = regexp.MustCompile(`(?i)[a-z0-9._%+\-]+@[a-z0-9.\-]+\.[a-z]{2,}`)
 var feedbackReasons = map[string]bool{"story": true, "relation": true, "artwork": true, "missing": true, "loading": true, "other": true}
 
@@ -147,7 +160,7 @@ func feedbackText(v string, limit int) string {
 }
 func feedbackURL(raw string) string {
 	u, err := url.Parse(raw)
-	if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Hostname() == "" {
+	if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Hostname() == "" || feedbackSecret.MatchString(u.Hostname()) {
 		return ""
 	}
 	u.User = nil
@@ -229,6 +242,34 @@ func sanitizeFeedback(s *FeedbackSubmission) error {
 			c.Sources[j].URL = feedbackURL(c.Sources[j].URL)
 			c.Sources[j].Quote = feedbackText(c.Sources[j].Quote, 2000)
 		}
+	}
+	if len(v.SystemLog) > 24 {
+		v.SystemLog = v.SystemLog[len(v.SystemLog)-24:]
+	}
+	for i := range v.SystemLog {
+		v.SystemLog[i] = feedbackText(v.SystemLog[i], 200)
+	}
+	if t := v.Trace; t != nil {
+		if len(t.Queries) > 24 || len(t.FetchedURLs) > 40 || len(t.SelectedSourceURLs) > 24 || len(t.RelationRejections) > 20 {
+			return errors.New("trace")
+		}
+		for i := range t.Queries {
+			t.Queries[i] = feedbackText(t.Queries[i], 300)
+		}
+		for i := range t.FetchedURLs {
+			t.FetchedURLs[i] = feedbackURL(t.FetchedURLs[i])
+		}
+		for i := range t.SelectedSourceURLs {
+			t.SelectedSourceURLs[i] = feedbackURL(t.SelectedSourceURLs[i])
+		}
+		t.StoryOutcome = feedbackText(t.StoryOutcome, 60)
+		t.StoryRejection = feedbackText(t.StoryRejection, 200)
+		t.Stage2Anchor = feedbackText(t.Stage2Anchor, 200)
+		cleaned := map[string]int{}
+		for k, n := range t.RelationRejections {
+			cleaned[feedbackText(k, 60)] = n
+		}
+		t.RelationRejections = cleaned
 	}
 	p := &v.Page
 	p.State = feedbackText(p.State, 40)

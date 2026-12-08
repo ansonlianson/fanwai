@@ -58,13 +58,14 @@ enum WikipediaMaterials {
     /// Latin only → English. The planner's own names can add English (a Western singer written
     /// in katakana in the Japanese store).
     static func languages(_ topic: ResearchTopic, names: ResearchHints? = nil) -> [String] {
-        let text = [topic.title, topic.creator, topic.album].joined(separator: " ")
+        let text = ([topic.title, topic.creator, topic.album] + (topic.altTitles ?? []) + (topic.altCreators ?? [])).joined(separator: " ")
         var order: [String]
         if ResearchMaterials.hasKana(text) { order = ["ja", "en", "zh"] }
         else if text.range(of: #"\p{Han}"#, options: .regularExpression) != nil { order = ["zh", "ja", "en"] }
         else { order = ["en", "ja", "zh"] }
         if let artist = names?.artist, artist.range(of: #"[\p{Han}\p{Hiragana}\p{Katakana}]"#, options: .regularExpression) == nil,
-           artist.range(of: #"[A-Za-z]{2,}"#, options: .regularExpression) != nil {
+           artist.range(of: #"[A-Za-z]{2,}"#, options: .regularExpression) != nil,
+           !ResearchMaterials.hasKana((topic.altCreators ?? []).joined()) {
             order.removeAll { $0 == "en" }; order.insert("en", at: 0)
         }
         return order
@@ -164,6 +165,28 @@ enum WikipediaMaterials {
         }
     }
 
+    /// When paid research pauses, show the identified song's own introduction with attribution.
+    static func songIntroduction(_ subject: LeadSubject) async -> Story? {
+        guard enabled, subject.kind == .song else { return nil }
+        let topic = ResearchTopic(id: subject.id, title: RecordingVersion.searchTitle(subject.title),
+            creator: subject.creator, album: subject.album, layer: "recording")
+        let hints = ResearchHints()
+        guard !credits(topic, hints).isEmpty else { return nil }
+        for language in languages(topic) {
+            guard !Task.isCancelled else { return nil }
+            guard let (original, links) = await searchSong(language, topic: topic, hints: hints, acceptOriginalTitle: true) else { continue }
+            var article = original
+            if language != "zh", let title = links["zh"], let chinese = await read("zh", title) {
+                article = Article(language: "zh", title: chinese.title, text: chinese.text)
+            }
+            guard let body = sections(article.text).first?.body, !body.isEmpty else { return nil }
+            let address = url(article)
+            let source = Source(title: "维基百科 · " + article.title, detail: "导语摘录 · CC BY-SA 4.0", url: address)
+            return Story(id: "wikipedia-introduction:" + address, entityID: subject.id, title: "", body: String(body.prefix(8000)), source: source)
+        }
+        return nil
+    }
+
     static func workArticles(topic: ResearchTopic, hints: ResearchHints, limit: Int) async -> [Article] {
         var articles: [Article] = []
         var seen = Set<String>()
@@ -210,7 +233,7 @@ enum WikipediaMaterials {
     /// One search, a second only when the first found no article of that title. `intitle:` keeps the
     /// singer's albums and the singer's own article out of the four results (「美しい人 坂本真綾」 alone
     /// returns the albums; with `intitle:"美しい人"` the song's article is second, after the disambiguation page).
-    private static func searchSong(_ language: String, topic: ResearchTopic, hints: ResearchHints) async -> (Article, [String: String])? {
+    private static func searchSong(_ language: String, topic: ResearchTopic, hints: ResearchHints, acceptOriginalTitle: Bool = false) async -> (Article, [String: String])? {
         let names = songNames(topic, hints)
         let singers = credits(topic, hints)
         guard let name = names.first else { return nil }
@@ -219,7 +242,14 @@ enum WikipediaMaterials {
         for query in queries {
             guard let candidates = await candidates(language, query) else { return nil }
             // A same-titled song by someone else is not this one: its opening must name the singer.
-            let match = candidates.first { titleMatches($0.title, names) && (singers.isEmpty || mentions($0.title + " " + $0.intro, singers)) }
+            let match = candidates.first { candidate in
+                let sameTitle = titleMatches(candidate.title, names) || (acceptOriginalTitle && names.contains { name in
+                    // An explicitly identified original title in the lead of a translated article.
+                    let pattern = #"(?i)[(（,，]\s*(?:Japanese|Chinese|Korean|日語|日语|原題|原名)\s*[:：]\s*"# + NSRegularExpression.escapedPattern(for: name) + #"\s*[,，)）;；]"#
+                    return String(candidate.intro.prefix(240)).range(of: pattern, options: .regularExpression) != nil
+                })
+                return sameTitle && (singers.isEmpty || mentions(candidate.title + " " + candidate.intro, singers))
+            }
             if let match {
                 guard let article = await read(language, match.title) else { return nil }
                 return (Article(language: language, title: article.title, text: article.text), article.links)

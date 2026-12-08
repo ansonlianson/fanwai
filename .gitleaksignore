@@ -1,0 +1,3 @@
+# False positives of gitleaks generic-api-key: a keychain service name and a synthetic usage number.
+Sources/Onboarding/TrialAccess.swift:generic-api-key:23
+Tests/U40OpenAccessTests.swift:generic-api-key:29

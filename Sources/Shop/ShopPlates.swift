@@ -365,8 +365,7 @@ struct ShopCover: View {
                 Image(uiImage: PrintedTexture.fibres).resizable(resizingMode: .tile).opacity(0.2)
                 if state == .printed, geometry.size.width > 1, geometry.size.height > 1 {
                     // Drawn at the pixels it is shown at; the faces are small, a few per screen.
-                    Image(uiImage: PrintedCoverArt.face(printedFace, size: CGSize(width: geometry.size.width * 3, height: geometry.size.height * 3)))
-                        .resizable().interpolation(.high)
+                    PrintedFaceImage(face: printedFace, pixels: CGSize(width: geometry.size.width * 3, height: geometry.size.height * 3))
                         .transition(.opacity)
                 }
                 if state == .waiting { CoverSheen(strength: 0.85).transition(.opacity) }

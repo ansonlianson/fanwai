@@ -1,19 +1,15 @@
 import SwiftUI
 import UIKit
 
+/// One voice for the whole story (REQ-1208, anson 12-08): the opening paragraph is set like every other
+/// one — it is often not the line people pass on, and a heavier first paragraph read as an essay opener.
 struct StoryType {
     let bodySize: CGFloat
-    let lede: Bool
-    var size: CGFloat { bodySize * (lede ? 19 : 17) / 17.5 }
-    var lineHeight: CGFloat { bodySize * (lede ? 32 : 29.5) / 17.5 }
-    var paragraphSpacing: CGFloat { bodySize * (lede ? 16 : 13) / 17.5 }
-    @MainActor var font: UIFont {
-        UIFont(name: lede ? DesignFonts.ledeName : "PingFangSC-Regular", size: size) ?? .systemFont(ofSize: size)
-    }
-    var color: UIColor {
-        lede ? UIColor(red: 0.95, green: 0.94, blue: 0.92, alpha: 0.96)
-             : UIColor(red: 0.93, green: 0.92, blue: 0.89, alpha: 0.84)
-    }
+    var size: CGFloat { bodySize * 17 / 17.5 }
+    var lineHeight: CGFloat { bodySize * 29.5 / 17.5 }
+    var paragraphSpacing: CGFloat { bodySize * 13 / 17.5 }
+    var font: UIFont { UIFont(name: "PingFangSC-Regular", size: size) ?? .systemFont(ofSize: size) }
+    var color: UIColor { UIColor(red: 0.93, green: 0.92, blue: 0.89, alpha: 0.84) }
 }
 
 /// The story body with its quotes (0.5.48 A, anson 12-01 「AB都做」): a quote that has an original
@@ -29,11 +25,12 @@ struct StoryQuotedBody: View {
     var onShareGolden: ((StoryQuote) -> Void)? = nil
     @State private var open: Set<String> = []
 
-    /// 0.5.50 (anson 12-01 night): the first paragraph tells the one thing worth passing on and is set
-    /// as the standfirst — a long press takes all of it; every quote with an original carries a brass
-    /// dotted line and opens under its paragraph, where the original can be selected and shared too.
-    /// No golden block, no share button in the text.
+    /// Every paragraph in the same voice; a long press anywhere takes the whole paragraph under the finger
+    /// (REQ-1208: people share later paragraphs, so that is one long press + 分享); every quote with an
+    /// original carries a brass dotted line and opens under its paragraph, where the original can be
+    /// selected and shared too. No golden block, no share button in the text.
     var body: some View {
+        let _ = PerfAction.body("StoryQuotedBody")
         // One text for the whole story, so a selection can run across paragraphs and into an opened
         // original (anson 12-02 TestFlight: 「不能跨段选择文字分享啊，这个不行」).
         StoryBodyText(paragraphs: StoryQuoteLayout.paragraphs(story), quotes: story.quotes ?? [], links: links, size: size,
@@ -47,8 +44,8 @@ struct StoryQuotedBody: View {
     }
 }
 
-/// The story in one selectable text view: the standfirst, the paragraphs, and any opened original set
-/// under its paragraph as a block of its own (drawn by StorySelectionTextView's decorations).
+/// The story in one selectable text view: the paragraphs and any opened original set under its
+/// paragraph as a block of its own (drawn by StorySelectionTextView's decorations).
 struct StoryBodyText: UIViewRepresentable {
     let paragraphs: [String]
     let quotes: [StoryQuote]
@@ -59,21 +56,22 @@ struct StoryBodyText: UIViewRepresentable {
     var onShare: ((StoryShareSelection) -> Void)? = nil
     let onQuote: (StoryQuote) -> Void
 
-    struct Built { let text: NSAttributedString; let lede: NSRange?; let blocks: [StorySelectionTextView.Block] }
+    /// `paragraphs`: each story paragraph's range in `text`, what a long press there selects.
+    struct Built { let text: NSAttributedString; let paragraphs: [NSRange]; let blocks: [StorySelectionTextView.Block] }
 
     func build() -> Built {
         let value = NSMutableAttributedString(), gap = size * 1.5625
-        var lede: NSRange?, blocks: [StorySelectionTextView.Block] = [], seen = Set<String>()
+        var ranges: [NSRange] = [], blocks: [StorySelectionTextView.Block] = [], seen = Set<String>()
+        let spacing = StoryType(bodySize: size).paragraphSpacing
         for (index, text) in paragraphs.enumerated() {
             let clean = StoryTextPresentation.clean(text)
             let here = quotes.enumerated().filter { clean.contains(StoryTextPresentation.clean($0.element.translation)) }
             let opened = here.filter { open.contains($0.element.translation) }
-            let isLede = index == 0 && paragraphs.count > 1
             let last = index == paragraphs.count - 1
             let part = PullOutLinkedText.attributed(text, links: links, size: size, quotes: here.map { ($0.offset, $0.element) }, open: open,
-                                                    lede: isLede, paragraphSpacing: opened.isEmpty ? StoryType(bodySize: size, lede: isLede).paragraphSpacing : 12, seen: &seen)
+                                                    paragraphSpacing: opened.isEmpty ? spacing : 12, seen: &seen)
             if !last || !opened.isEmpty { part.append(NSAttributedString(string: "\n", attributes: part.attributes(at: max(0, part.length - 1), effectiveRange: nil))) }
-            if isLede { lede = NSRange(location: value.length, length: StoryTextPresentation.clean(text).utf16.count) }
+            ranges.append(NSRange(location: value.length, length: clean.utf16.count))
             value.append(part)
             for (n, quote) in opened.enumerated() {
                 let gloss = Self.gloss(quote.element, size: size, after: (last && n == opened.count - 1) ? 0 : (n == opened.count - 1 ? gap : 12))
@@ -83,7 +81,7 @@ struct StoryBodyText: UIViewRepresentable {
                 if !(last && n == opened.count - 1) { value.append(NSAttributedString(string: "\n", attributes: gloss.attributes(at: gloss.length - 1, effectiveRange: nil))) }
             }
         }
-        return Built(text: value, lede: lede, blocks: blocks)
+        return Built(text: value, paragraphs: ranges, blocks: blocks)
     }
 
     /// The original under its paragraph: Mincho so it reads as the source, then who said it.
@@ -121,6 +119,7 @@ struct StoryBodyText: UIViewRepresentable {
     func makeUIView(context: Context) -> StorySelectionTextView {
         let view = StorySelectionTextView(); view.isEditable = false; view.isScrollEnabled = false; view.isSelectable = true
         view.installSharingInteraction()
+        view.onQuoteTap = { [weak coordinator = context.coordinator] url in coordinator?.open(url) }
         view.backgroundColor = .clear; view.textContainerInset = .zero; view.textContainer.lineFragmentPadding = 0
         view.delegate = context.coordinator; view.accessibilityIdentifier = "story-full-body"
         view.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
@@ -132,12 +131,17 @@ struct StoryBodyText: UIViewRepresentable {
         view.onShare = onShare
         if context.coordinator.hasLayout, previous.size == size, previous.paragraphs == paragraphs,
            previous.quotes == quotes, previous.open == open, previous.links.targets == links.targets { return }
+        // Only an original opened or closed: the same story, so the change dissolves rather than cuts.
+        let toggled = context.coordinator.hasLayout && previous.open != open && previous.size == size && previous.paragraphs == paragraphs
         context.coordinator.hasLayout = true
         context.coordinator.measuredSize = nil
         let built = build()
-        view.wholeRanges = built.lede.map { [$0] } ?? []
-        view.linkTextAttributes = [:]
-        if view.attributedText != built.text { view.attributedText = built.text; view.invalidateIntrinsicContentSize() }
+        let apply = {
+            view.wholeRanges = built.paragraphs
+            view.linkTextAttributes = [:]
+            if view.attributedText != built.text { view.attributedText = built.text; view.invalidateIntrinsicContentSize() }
+        }
+        if toggled { view.dissolveChange(apply) } else { apply() }
         #if DEBUG && targetEnvironment(simulator)
         if StoryABReview.article != nil {
             var gaps: [String] = []
@@ -162,7 +166,7 @@ struct StoryBodyText: UIViewRepresentable {
         var measuredSize: (width: CGFloat, size: CGSize)?
         var parent: StoryBodyText
         init(_ parent: StoryBodyText) { self.parent = parent }
-        private func open(_ url: URL) {
+        func open(_ url: URL) {
             if url.scheme == StoryQuoteStyle.scheme, let index = Int(url.host ?? ""), parent.quotes.indices.contains(index) {
                 parent.onQuote(parent.quotes[index]); return
             }
@@ -170,6 +174,9 @@ struct StoryBodyText: UIViewRepresentable {
         }
         func textView(_ textView: UITextView, primaryActionFor textItem: UITextItem, defaultAction: UIAction) -> UIAction? {
             guard case .link(let url) = textItem.content else { return defaultAction }
+            // Quotes are the text view's own tap (StorySelectionTextView.quoteTap), which also takes a finger beside the words.
+            // VoiceOver activates links through this action, so it stays theirs there.
+            if url.scheme == StoryQuoteStyle.scheme, !UIAccessibility.isVoiceOverRunning { return nil }
             return UIAction { [weak self] _ in self?.open(url) }
         }
         func textView(_ textView: UITextView, menuConfigurationFor textItem: UITextItem, defaultMenu: UIMenu) -> UITextItem.MenuConfiguration? {

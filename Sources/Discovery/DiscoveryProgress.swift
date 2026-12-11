@@ -15,9 +15,31 @@ struct DiscoveryJob: Codable, Sendable {
     /// Why a lookup failed, when the reader can do something about it other than trying again.
     enum Failure: String, Codable, Sendable {
         case balance, key, model, network, serviceBudget, personalDailyBudget, updateRequired
+        /// 0.5.70 (97), AUDIT-1210 ⑥ (anson 12-10 「按建议」): what all used to be 「没连上资料」, by its real cause.
+        case rateLimited, server, unreadable, slow, noSources, notSaved, serviceUnreachable
+        /// Passing causes: waiting and asking again can help.
+        var passing: Bool { [.network, .server, .rateLimited, .slow, .serviceUnreachable, .serviceBudget].contains(self) }
         var budgetPaused: Bool { self == .serviceBudget || self == .personalDailyBudget }
+        /// The reader's own service refused (money, key, model): 去设置 / 充值 is what helps, not 重查.
+        var isProviderSetting: Bool { [.balance, .key, .model].contains(self) }
+        /// The HTTP status behind a failure, when a reply came at all.
+        static func status(of error: Error) -> Int? {
+            if case .http(let code)? = error as? ResearchHTTP.Failure, code > 0 { return code }
+            if case .http(let code)? = error as? LeadResearchClient.Failure, code > 0 { return code }
+            return nil
+        }
         static func reason(_ error: Error) -> Self {
-            func status(_ code: Int) -> Self { code == 402 ? .balance : [401, 403].contains(code) ? .key : code == 426 ? .updateRequired : .network }
+            func status(_ code: Int) -> Self {
+                switch code {
+                case 402: .balance
+                case 401, 403: .key
+                case 426: .updateRequired
+                case 429: .rateLimited
+                // A refused request is the reader's model setting only on the reader's own service (LeadResearch decides).
+                case 0: .network
+                default: .server
+                }
+            }
             if let error = error as? StoryModelError {
                 switch error {
                 case .insufficientBalance: return .balance
@@ -33,29 +55,41 @@ struct DiscoveryJob: Codable, Sendable {
                 switch error {
                 case .noAccess: return .key
                 case .http(let code): return status(code)
-                default: return .network
+                case .deadline: return .slow
+                case .noEvidence: return .noSources
+                case .badReply, .replyTooLarge: return .unreadable
                 }
             }
             if let error = error as? LeadResearchClient.Failure {
                 switch error {
                 case .noAccess: return .key
                 case .http(let code): return status(code)
-                case .badReply: return .network
+                case .badReply: return .unreadable
                 }
             }
+            if error is DecodingError { return .unreadable }
+            if error is PersistenceRecoveryError { return .notSaved }
             return .network
         }
-        /// One short line; `provider` is the service the reader chose (DeepSeek, …).
-        func line(provider: String) -> String {
+        /// One short line; `provider` is the service the reader chose (DeepSeek, …); `status` the HTTP code of a
+        /// service error.
+        func line(provider: String, status: Int? = nil) -> String {
             let name = provider.isEmpty || provider == "自定义" || provider == "其他服务" ? "模型服务" : provider + (provider.unicodeScalars.last?.isASCII == true ? " " : "")
             switch self {
             case .balance: return name + "余额不足"
             case .key: return name + "的 API Key 用不了"
             case .model: return "选的模型用不了"
             case .personalDailyBudget: return StoryModelError.personalDailyBudget.rawValue + "，请联系作者"
-            case .serviceBudget: return StoryModelError.serviceBudget.rawValue
+            case .serviceBudget: return "查歌服务暂停了，过一会儿再查"
             case .updateRequired: return StoryModelError.updateRequired.rawValue
-            case .network: return "没连上资料"
+            case .network: return "没连上网络"
+            case .rateLimited: return "查得太频繁，过一会儿再查"
+            case .server: return "查歌服务出错了" + (status.map { "（\($0)）" } ?? "") + "，过一会儿再查"
+            case .unreadable: return "这次的结果读不出来"
+            case .slow: return "查歌服务太久没回应，过一会儿再查"
+            case .noSources: return "这次没找到能用的资料"
+            case .notSaved: return "这次的结果没能存下来"
+            case .serviceUnreachable: return "暂时连不上查歌服务"
             }
         }
     }
@@ -65,7 +99,7 @@ struct DiscoveryJob: Codable, Sendable {
     var phase: Phase = .sending
     /// Optional for jobs saved before U36. One date per display stage, not per progress event.
     var stageStartedAt: Date? = nil
-    var lastEvent = "在查关联和幕后"
+    var lastEvent = "在查关联和故事"
     var userInitiated = false
     var requestSent = false
     var answerSaved = false
@@ -76,6 +110,10 @@ struct DiscoveryJob: Codable, Sendable {
     var storyResult: StoryResult?
     var failures = 0
     var failure: Failure? = nil
+    /// The HTTP status of a service error (查歌服务出错了（503）); optional, so older saved jobs still decode.
+    var failureStatus: Int? = nil
+    /// What the reader is told about this failure.
+    var failureLine: String? { failure?.line(provider: "", status: failureStatus) }
     var receivedCount: Int?
     /// Names checked so far and how many there are (R3 island: 「核对 6 个名字 · 第 4 个」).
     var checked: Int? = nil
@@ -164,9 +202,10 @@ final class DiscoveryJobs {
         job.phase = stopped ? .stopped : .interrupted; job.lastEvent = stopped ? "已停止" : "查到一半停了"
         put(job)
     }
-    func fail(_ id: String, reason: DiscoveryJob.Failure = .network) {
+    func fail(_ id: String, reason: DiscoveryJob.Failure = .network, status: Int? = nil) {
         guard var job = values[id] else { return }
-        job.phase = .failed; job.failure = reason; job.lastEvent = reason.line(provider: ""); job.failures += 1
+        job.phase = .failed; job.failure = reason; job.failureStatus = reason == .server ? status : nil
+        job.lastEvent = reason.line(provider: "", status: job.failureStatus); job.failures += 1
         put(job)
     }
     func background(_ status: String, id: String) {

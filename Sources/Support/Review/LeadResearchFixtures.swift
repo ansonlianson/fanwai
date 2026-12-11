@@ -56,7 +56,8 @@ import Foundation
            path.hasSuffix("/Tests/Fixtures/U21/chinese-album-report.json"), let data = try? Data(contentsOf: URL(fileURLWithPath: path)),
            let report = try? JSONDecoder().decode(LeadReport.self, from: data) { return (report, .ready) }
         if let report = FirstTakeFixture.report(subject) { return (report, .ready) }
-        if RecordShopArtReview.current != nil {
+        let sampleStory = RecognitionSample.active != nil && subject.title.lowercased() == "in the pool"
+        if RecordShopArtReview.current != nil || sampleStory {
             let film = SeedNowContent.entity("film")!
             let jane = SeedNowContent.entity("jane")!
             let director = SeedNowContent.entity("yoshihara")!

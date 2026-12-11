@@ -127,7 +127,8 @@ func TestRegisterLookUpRefreshAndExpire(t *testing.T) {
 	if status, out := p.lookup("expired"); status != 401 || errType(out) != "token_expired" {
 		t.Fatalf("expired session: %d %v", status, out)
 	}
-	if status, out, _ := h.post(h.api, "/ds/v1/tools/search", "fws_"+strings.Repeat("0", 64), song("x", "r"), map[string]any{"query": "x"}); status != 401 || errType(out) != "invalid_api_key" {
+	// A session this relay has no record of (lost in a restore) is renewed by the app like an expired one.
+	if status, out, _ := h.post(h.api, "/ds/v1/tools/search", "fws_"+strings.Repeat("0", 64), song("x", "r"), map[string]any{"query": "x"}); status != 401 || errType(out) != "token_expired" {
 		t.Fatalf("unknown session: %d %v", status, out)
 	}
 	if status, _ := p.refresh(); status != 200 {
@@ -307,6 +308,22 @@ func TestLegacyCutoffAndClosedRegistration(t *testing.T) {
 	}
 	if status, out, _ := h.post(h.api, "/v1/trial/device", "fwt_"+strings.Repeat("8", 64), nil, map[string]any{}); status != 426 || errType(out) != "update_required" {
 		t.Fatalf("new legacy registration: %d %v", status, out)
+	}
+	// An old build is told to update; 0.5.68 and later (App Attest builds whose attestation just failed) to retry.
+	before := len(h.relay.state.Passes)
+	for ua, want := range map[string]int{
+		"Pianwai/87 CFNetwork/3860.100.1 Darwin/25.0.0":            426,
+		"Pianwai/89 CFNetwork/3860.100.1 Darwin/25.0.0":            503,
+		"%E7%95%AA%E5%A4%96/95 CFNetwork/3860.100.1 Darwin/25.0.0": 503,
+		"curl/8.7.1": 426,
+	} {
+		status, out, _ := h.post(h.api, "/v1/trial/device", "fwt_"+strings.Repeat("9", 64), map[string]string{"User-Agent": ua}, map[string]any{})
+		if status != want {
+			t.Fatalf("%s: %d %v", ua, status, out)
+		}
+	}
+	if len(h.relay.state.Passes) != before {
+		t.Fatal("a closed registration made a pass", len(h.relay.state.Passes), before)
 	}
 	for _, c := range []struct {
 		until  string

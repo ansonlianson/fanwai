@@ -55,6 +55,7 @@ struct Work: Identifiable, Codable, Equatable, Sendable {
     var discovery: DiscoveryIdentity? = nil
     var publicIdentifiers: PublicRecordingIdentifiers? = nil
     var platformRecording: PlatformRecording? = nil
+    var recognizedSong: RecognizedSong? = nil
     var albumID: WorkID? {
         if let linkedAlbumID { return linkedAlbumID }
         return switch id {
@@ -166,6 +167,8 @@ final class Library {
     }
     var sourceSheet: WorkID?
     var searchPresented = false
+    let recognition = SongRecognition()
+    var recognitionRequest: UUID?
     // Transient presentation only; opening or cancelling discovery never
     // changes either navigation path or the persisted reading destination.
     var discoveryPresented = false
@@ -978,6 +981,9 @@ final class Library {
         if saved.contains(id) { saved.removeAll { $0 == id } }
         else { saved.insert(id, at: 0) }
         persist()
+        // 0.5.70: the star was written at once, but the starred work itself only with the catalogue's next change.
+        // A work reached in 线索 and starred, then the app left and evicted: its ID was in 收藏 and its record was not.
+        catalog.save()
         // This explicit user action is durable before acknowledging it to the
         // feedback queue; restoration and identity merges never call record().
         flushPendingWritesBeforeTermination()

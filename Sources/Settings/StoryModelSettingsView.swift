@@ -27,11 +27,11 @@ struct LookupServiceView: View {
         Form {
             Section {
                 if settings.official { row("", "番外", "免费，每天有额度") }
-                row("deepseek", "DeepSeek", "自己的密钥，国内直连")
-                row("openai", "OpenAI", "自己的密钥，需要能连上 OpenAI")
+                row("deepseek", "DeepSeek", "自己的 API Key，国内直连")
+                row("openai", "OpenAI", "自己的 API Key，需要能连上 OpenAI")
                 row("custom", "其他服务", "支持 OpenAI Responses 接口的地址")
             } footer: {
-                if settings.official { Text("用自己的密钥不占番外的额度，费用由服务商从你的账户扣。") }
+                if settings.official { Text("用自己的 API Key 不占番外的额度，费用由服务商从你的账户扣。") }
             }
             if let id = shown {
                 Section {
@@ -41,16 +41,16 @@ struct LookupServiceView: View {
                         modelRow
                         statusRows
                     } else if id == "deepseek" {
-                        Button("还没有密钥？按步骤开通") { keyFocused = false; showingDeepSeekGuide = true }
+                        Button("还没有 API Key？按步骤开通") { keyFocused = false; showingDeepSeekGuide = true }
                             .accessibilityIdentifier("story-model-deepseek-guide")
                     } else if id == "openai" {
-                        Link("还没有密钥？按步骤开通", destination: Self.openAIKeys)
+                        Link("还没有 API Key？按步骤开通", destination: Self.openAIKeys)
                             .accessibilityIdentifier("story-model-openai-keys")
                     }
                 } header: { Text(StoryModelSettings.serviceName(id)) }
                 if ready {
                     Section {
-                        Button("移除密钥", role: .destructive) { remove() }.accessibilityIdentifier("story-model-remove")
+                        Button("移除 API Key", role: .destructive) { remove() }.accessibilityIdentifier("story-model-remove")
                     }
                 }
             }
@@ -114,13 +114,13 @@ struct LookupServiceView: View {
                 LabeledContent {
                     Text(settings.maskedKey).font(.system(.subheadline, design: .monospaced)).foregroundStyle(Color.secondary)
                 } label: {
-                    Text("密钥").foregroundStyle(Color.primary)
+                    Text("API Key").foregroundStyle(Color.primary)
                 }
             }
             .accessibilityIdentifier("story-model-masked-key")
         } else {
-            LabeledContent("密钥") {
-                SecureField("粘贴密钥", text: $input)
+            LabeledContent("API Key") {
+                SecureField("粘贴 API Key", text: $input)
                     .textInputAutocapitalization(.never).autocorrectionDisabled()
                     .multilineTextAlignment(.trailing).focused($keyFocused)
                     .submitLabel(.done).onSubmit { commitKey() }

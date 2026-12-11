@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -110,7 +111,10 @@ func (r *Relay) authorize(q *http.Request, cfg Config) (*Pass, *authFailure) {
 	case strings.HasPrefix(t, "fws_"):
 		s := r.state.Sessions[hashToken(t)]
 		if s == nil {
-			return nil, errInvalidToken
+			// Not known here (sessions lost in a restore, or issued before one): the app renews it with its
+			// attested key, exactly as it renews an expired one. Answering "invalid" left an official install
+			// showing 「API Key 用不了」 until its copy of the session ran out, up to a day later.
+			return nil, errTokenExpired
 		}
 		if !time.Now().Before(s.Expires) {
 			return nil, errTokenExpired
@@ -529,14 +533,22 @@ func (r *Relay) migrateExemption() {
 		return
 	}
 	r.mu.Lock()
-	if p := r.state.Passes[cfg.DailyBudgetExemptID]; p != nil && !p.Exempt {
+	p := r.state.Passes[cfg.DailyBudgetExemptID]
+	if p != nil && !p.Exempt {
 		p.Exempt = true
 		r.dirty = true
 	}
 	r.mu.Unlock()
+	if p == nil {
+		// 12-08: the key was cleared although no pass carried that number, and the exemption was lost without a
+		// trace. Keep it until the number exists.
+		log.Printf("exemption: no pass %q yet; dailyBudgetExemptUsageID kept", cfg.DailyBudgetExemptID)
+		return
+	}
 	if err := r.save(); err != nil {
 		return
 	}
+	log.Printf("exemption: %q is exempt; dailyBudgetExemptUsageID cleared", cfg.DailyBudgetExemptID)
 	_ = r.cfg.update(func(c *Config) { c.DailyBudgetExemptID = "" })
 }
 

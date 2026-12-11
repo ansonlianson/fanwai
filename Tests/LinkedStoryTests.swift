@@ -11,10 +11,9 @@ final class LinkedStoryTests: XCTestCase {
             mentions: ["未知创作者"])
         let links = StoryTextLinks(story: story)
         XCTAssertEqual(links.spans(in: story.title).map(\.name), ["Actor"])
-        // 0.5.24: a Latin-script name the writer did not list (LOTUS-2) can be opened too, as an
-        // unbound name of its own; it is never taken for Lotus.
-        XCTAssertEqual(links.spans(in: story.body).map(\.name), ["米津玄师", "宇多田光", "宇多田光", "未知创作者", "Lotus", "LOTUS-2"])
-        XCTAssertNil(links.targets.first { $0.name == "LOTUS-2" }?.entityID)
+        // 0.5.70 (97, anson 12-10 D): a Latin-script name the writer did not list (LOTUS-2) is plain text now.
+        XCTAssertEqual(links.spans(in: story.body).map(\.name), ["米津玄师", "宇多田光", "宇多田光", "未知创作者", "Lotus"])
+        XCTAssertNil(links.targets.first { $0.name == "LOTUS-2" })
         let unknown = try XCTUnwrap(links.targets.first { $0.name == "未知创作者" })
         XCTAssertNil(unknown.entityID); XCTAssertEqual(links.target(for: unknown.url), unknown)
         XCTAssertNil(links.target(for: URL(string: "pianwai-story://name?text=伪造名称")!))

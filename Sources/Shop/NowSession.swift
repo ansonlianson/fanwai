@@ -148,6 +148,9 @@ final class NowSession {
     /// QQ 音乐 / 网易云 users bring a song in (paste or search): it becomes 此刻,
     /// the record on the counter, since those apps never report what is playing.
     func bring(_ track: SeedGraph.Entity) {
+        // 0.5.70: before the first playback report, the next song Apple Music played silently took this record's
+        // place (launch with nothing playing → open a record from the wall or paste a link → start any song).
+        receivedLivePlayback = true
         isWelcomeCase = false
         if track.id != entityID { appeared.insert(entityID) }
         liveEntity = track; entityID = track.id

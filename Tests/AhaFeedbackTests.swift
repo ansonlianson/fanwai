@@ -11,7 +11,11 @@ import XCTest
         let planetarium = "大塚爱说，《プラネタリウム》最早做出来的版本并不是现在这样的抒情曲，那时她常听GOING STEADY、MONGOL800和THE BLUE HEARTS，就按乐队的感觉写成了一首很快的歌。"
         let names = StoryTextLinks.detected(in: planetarium)
         for name in ["プラネタリウム", "GOING STEADY", "MONGOL800", "THE BLUE HEARTS"] { XCTAssertTrue(names.contains(name), name) }
-        let links = StoryTextLinks(story: story(planetarium), excludingNames: [LeadMatch.norm("プラネタリウム")])
+        // 0.5.70 (97, anson 12-10): only names the writer listed (or the research bound) are underlined, not every
+        // 《》 or Latin name in the text.
+        XCTAssertTrue(StoryTextLinks(story: story(planetarium), excludingNames: [LeadMatch.norm("プラネタリウム")]).targets.isEmpty)
+        let links = StoryTextLinks(story: story(planetarium, mentions: ["GOING STEADY", "MONGOL800", "THE BLUE HEARTS"]),
+                                   excludingNames: [LeadMatch.norm("プラネタリウム")])
         XCTAssertEqual(Set(links.targets.map(\.name)), ["GOING STEADY", "MONGOL800", "THE BLUE HEARTS"])
         XCTAssertEqual(links.spans(in: StoryTextPresentation.clean(planetarium)).map(\.name), ["GOING STEADY", "MONGOL800", "THE BLUE HEARTS"])
 
@@ -38,7 +42,17 @@ import XCTest
         XCTAssertEqual(DiscoveryJob.Failure.reason(StoryModelError.invalidKey), .key)
         XCTAssertEqual(DiscoveryJob.Failure.reason(StoryModelError.unavailableModel), .model)
         XCTAssertEqual(DiscoveryJob.Failure.reason(URLError(.timedOut)), .network)
-        XCTAssertEqual(DiscoveryJob.Failure.reason(ResearchHTTP.Failure.http(503)), .network)
+        // 0.5.70 (97), AUDIT-1210 ⑥: each cause said as it is.
+        XCTAssertEqual(DiscoveryJob.Failure.reason(ResearchHTTP.Failure.http(503)), .server)
+        XCTAssertEqual(DiscoveryJob.Failure.status(of: ResearchHTTP.Failure.http(503)), 503)
+        XCTAssertEqual(DiscoveryJob.Failure.server.line(provider: "", status: 503), "查歌服务出错了（503），过一会儿再查")
+        XCTAssertEqual(DiscoveryJob.Failure.reason(ResearchHTTP.Failure.http(429)), .rateLimited)
+        XCTAssertEqual(DiscoveryJob.Failure.rateLimited.line(provider: ""), "查得太频繁，过一会儿再查")
+        XCTAssertEqual(DiscoveryJob.Failure.reason(LeadResearchClient.Failure.badReply), .unreadable)
+        XCTAssertEqual(DiscoveryJob.Failure.unreadable.line(provider: ""), "这次的结果读不出来")
+        XCTAssertEqual(DiscoveryJob.Failure.reason(ResearchHTTP.Failure.deadline), .slow)
+        XCTAssertEqual(DiscoveryJob.Failure.network.line(provider: ""), "没连上网络")
+        XCTAssertFalse(DiscoveryJob.Failure.server.isProviderSetting, "a service error is not the reader's settings")
         XCTAssertEqual(DiscoveryJob.Failure.balance.line(provider: "DeepSeek"), "DeepSeek 余额不足")
         XCTAssertEqual(DiscoveryJob.Failure.balance.line(provider: "通义千问"), "通义千问余额不足")
         XCTAssertEqual(DiscoveryJob.Failure.key.line(provider: "自定义"), "模型服务的 API Key 用不了")

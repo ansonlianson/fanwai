@@ -334,7 +334,7 @@ struct OnboardingDeepSeekGuide: View {
                         paste.labelStyle(.iconOnly).modifier(OnboardingPrimary())
                     }
                 }.padding(.top, 22)
-                Text("手机上不好操作，也可以在电脑上打开 platform.deepseek.com，把 Key 发到手机上再粘贴。")
+                Text("手机上不好操作，也可以在电脑上打开 platform.deepseek.com，把 API Key 发到手机上再粘贴。")
                     .font(.system(size: 12)).foregroundStyle(ShopStyle.tertiary).lineSpacing(2)
                     .fixedSize(horizontal: false, vertical: true).padding(.top, 14)
             }
@@ -454,7 +454,7 @@ struct OnboardingKeyCheck: View {
             VStack(alignment: .leading, spacing: 0) {
                 switch state {
                 case .checking:
-                    OnboardingHeading(title: "正在连接", detail: "用这个 Key 让 \(service) 查一次网页。")
+                    OnboardingHeading(title: "正在连接", detail: "用这个 API Key 让 \(service) 查一次网页。")
                     ProgressView().tint(ShopStyle.secondary).padding(.top, 18)
                 case .ready:
                     OnboardingHeading(title: "连好了")
@@ -468,7 +468,7 @@ struct OnboardingKeyCheck: View {
                         Button("打开开放平台") { openURL(OnboardingDeepSeekGuide.site) }.modifier(OnboardingSecondary())
                     }.padding(.top, 20)
                 case .refused:
-                    OnboardingHeading(title: "这个 Key 用不了", detail: "可能复制少了几位，或者已经在开放平台删掉了。Key 只显示一次，找不回来就新建一把，复制后再粘贴。")
+                    OnboardingHeading(title: "这个 API Key 用不了", detail: "可能复制少了几位，或者已经在开放平台删掉了。API Key 只显示一次，找不回来就新建一把，复制后再粘贴。")
                     HStack(spacing: 10) {
                         ClipboardPasteButton { text in
                             guard let key = OnboardingKeyFormat.key(in: text) else { return }

@@ -43,10 +43,16 @@ import UIKit
         ticket = UUID(); task?.cancel(); busy = false; choice = nil; handoff = nil
     }
     static func exactDestination(_ work: Work, platform: PlaybackPlatform, stored: ListeningDestination?) -> URL? {
-        if let stored, stored.platform == platform, stored.evidence == .userConfirmed, stored.valid { return stored.url }
+        if let stored, stored.platform == platform, [.userConfirmed, .recognitionMatched].contains(stored.evidence), stored.valid { return stored.url }
         if let original = work.platformRecording, original.platform == platform,
            PlatformSongLink.parse(original.url).map(original.matches) == true { return original.url }
         return nil
+    }
+    func forget(_ work: WorkID, platform: PlaybackPlatform) {
+        store.forget(work, platform: platform)
+    }
+    func remember(_ recording: PlatformRecording, for work: WorkID, confirmed: Bool) {
+        store.confirm(recording, for: work, evidence: confirmed ? .userConfirmed : .recognitionMatched)
     }
     func knownURL(_ work: Work, platform: PlaybackPlatform) -> URL? {
         Self.exactDestination(work, platform: platform, stored: store.destination(work.id, platform: platform))
@@ -62,6 +68,10 @@ import UIKit
         cancel(); let current = ticket
         if !chooseVersion, platform != .apple, let url = Self.exactDestination(work, platform: platform, stored: store.destination(work.id, platform: platform)) {
             handoff = .init(platform: platform, url: url); return
+        }
+        if work.recognizedSong != nil, platform != .apple, !chooseVersion {
+            searchInApp(platform, query: [work.title, work.creator].joined(separator: " "))
+            return
         }
         busy = true
         task = Task { @MainActor [weak self] in
@@ -213,7 +223,7 @@ import UIKit
 extension Library {
     func listen(_ rawID: WorkID, chooseVersion: Bool = false) {
         let source = catalog.work(catalog.canonicalID(for: rawID))
-        let id = RecordingVersionsStore.shared.preferredRecording(for: source, library: self) ?? source.id
+        let id = source.recognizedSong != nil ? source.id : RecordingVersionsStore.shared.preferredRecording(for: source, library: self) ?? source.id
         let work = catalog.work(id)
         listening.begin(work, platform: playbackPlatform, chooseVersion: chooseVersion, isFallback: false) { [weak self] in
             guard let self else { return .external(nil) }

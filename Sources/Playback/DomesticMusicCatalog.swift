@@ -22,7 +22,7 @@ actor DomesticMusicCatalog {
         return rows.map { row in
             guard row.artwork.isEmpty, let cover = art[row.identifier], cover.hasPrefix("https://") else { return row }
             return .init(platform: row.platform, identifier: row.identifier, numericID: row.numericID, title: row.title,
-                         artists: row.artists, album: row.album, seconds: row.seconds, artwork: cover)
+                         artists: row.artists, album: row.album, seconds: row.seconds, artwork: cover, isrc: found.first { $0.identifier == row.identifier }?.isrc ?? row.isrc)
         }
     }
     func importSong(_ url: URL) async throws -> PlatformRecording {
@@ -59,7 +59,8 @@ actor DomesticMusicCatalog {
             let seconds = platform == .qq ? (row["interval"] as? NSNumber)?.doubleValue ?? 0 : ((row["duration"] ?? row["dt"]) as? NSNumber)?.doubleValue ?? 0
             return .init(platform: platform, identifier: identifier, numericID: number.isEmpty ? nil : number,
                 title: title, artists: artists, album: string(album["name"] ?? row["albumname"]),
-                seconds: platform == .qq ? seconds : seconds / 1000, artwork: art)
+                seconds: platform == .qq ? seconds : seconds / 1000, artwork: art,
+                isrc: RecognizedSong.recordingCode(row["isrc"] as? String ?? row["ISRC"] as? String))
         }
         guard rows.isEmpty || !result.isEmpty else { throw CatalogError.invalidData }
         return result

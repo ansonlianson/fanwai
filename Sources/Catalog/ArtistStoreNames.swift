@@ -54,9 +54,55 @@ import Foundation
 enum ScriptFold {
     static func simplified(_ text: String) -> String {
         guard text.range(of: "\\p{Han}", options: .regularExpression) != nil else { return text }
-        return text.applyingTransform(StringTransform("Hant-Hans"), reverse: false) ?? text
+        if let known = simplifiedCache.object(forKey: text as NSString) { return known as String }
+        let hans = text.applyingTransform(StringTransform("Hant-Hans"), reverse: false) ?? text
+        let result = String(hans.map { japaneseForms[$0] ?? $0 })
+        simplifiedCache.setObject(result as NSString, forKey: text as NSString)
+        return result
+    }
+    /// Credits are compared in loops (each candidate against each of a card's names): the transform is kept.
+    nonisolated(unsafe) private static let simplifiedCache: NSCache<NSString, NSString> = { let c = NSCache<NSString, NSString>(); c.countLimit = 4000; return c }()
+    /// Japanese forms the Hant-Hans transform leaves alone (0.5.70, anson 12-10 「Rainy Blue」): Apple and the model
+    /// write 徳永英明, 网易云 writes 德永英明.
+    private static let japaneseForms: [Character: Character] = [
+        "徳": "德", "沢": "泽", "浜": "滨", "辺": "边", "斎": "斋", "広": "广", "竜": "龙", "桜": "樱", "恵": "惠", "栄": "荣",
+        "亜": "亚", "黒": "黑", "円": "圆", "歩": "步", "剣": "剑", "対": "对", "発": "发", "県": "县", "実": "实", "帰": "归",
+        "気": "气", "楽": "乐", "様": "样", "鉄": "铁", "関": "关", "戦": "战", "伝": "传", "転": "转", "経": "经", "単": "单",
+        "瀬": "濑", "斉": "齐", "姫": "姬", "読": "读", "売": "卖", "弾": "弹", "釈": "释",
+    ]
+    /// One artist under two names, the way Japanese sources write a Chinese one: 「アンディ・ラウ（劉徳華）」 is
+    /// アンディ・ラウ and 劉徳華. Only that form: a single name in kana followed by one in Han characters. A member and
+    /// their group (「吉田美和（DREAMS COME TRUE）」「コヤマヒデカズ（NICO Touches the Walls）」), a disambiguation
+    /// (「SUNNY (Korean singer)」), a role or a guest (「（CV:…）」「(feat. …)」) and a duet whose second singer carries
+    /// the bracket are not two names of one artist.
+    static func creditAliases(_ credit: String) -> [String] {
+        let trimmed = credit.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let last = trimmed.last, last == "）" || last == ")",
+              let open = trimmed.lastIndex(where: { $0 == "（" || $0 == "(" }) else { return [trimmed] }
+        let head = trimmed[..<open].trimmingCharacters(in: .whitespaces)
+        let inner = trimmed[trimmed.index(after: open)..<trimmed.index(before: trimmed.endIndex)].trimmingCharacters(in: .whitespaces)
+        let plain = inner.precomposedStringWithCompatibilityMapping
+        let kana = { (text: String) in text.range(of: "[\\p{Hiragana}\\p{Katakana}]", options: .regularExpression) != nil }
+        guard !head.isEmpty, !inner.isEmpty, !inner.contains(where: { "（()）".contains($0) }),
+              kana(head), !kana(inner), inner.range(of: "\\p{Han}", options: .regularExpression) != nil,
+              inner.range(of: "[A-Za-z]", options: .regularExpression) == nil,
+              head.range(of: #"(?i)[、,，&＆/／;；]|\s(feat|ft|with|x|×)\.?\s"#, options: .regularExpression) == nil,
+              plain.range(of: #"(?i)^(cv|vo|vocal|feat|ft|with|from|声|唄|歌)"#, options: .regularExpression) == nil else { return [trimmed] }
+        return [trimmed, head, inner]
+    }
+    /// The name to put in a store search (a search for 「アンディ・ラウ（劉徳華）」 finds nothing): the kana name in Japan's
+    /// store, the artist's own-script name in any other (Hong Kong lists 劉德華).
+    static func searchCredit(_ credit: String, country: String = "jp") -> String {
+        let names = creditAliases(credit)
+        guard names.count > 2 else { return credit }
+        return country.lowercased() == "jp" ? names[1] : names[2]
     }
     static func sameCredits(_ a: String, _ b: String) -> Bool {
+        let left = creditAliases(a), right = creditAliases(b)
+        for x in left { for y in right where plainSameCredits(x, y) { return true } }
+        return false
+    }
+    private static func plainSameCredits(_ a: String, _ b: String) -> Bool {
         DiscoveryRecordingIdentity.sameCredits(a, b) || DiscoveryRecordingIdentity.sameCredits(simplified(a), simplified(b))
     }
     static func sameTitle(_ a: String, _ b: String) -> Bool {

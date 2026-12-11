@@ -81,6 +81,42 @@ func TestWaitlistValidatesAndDedupes(t *testing.T) {
 	}
 }
 
+func TestWaitlistKeepsWhereTheyCameFrom(t *testing.T) {
+	h := setup(t)
+	if status, out, _ := h.apply(map[string]any{"name": "a", "email": "a@example.com", "platform": "apple", "source": strings.Repeat("字", 41)}, nil); status != 400 || !strings.Contains(fmt.Sprint(out), "40") {
+		t.Errorf("long source: %d %v", status, out)
+	}
+	// A page from before 12-10 sends no source: still accepted.
+	if status, _, _ := h.apply(map[string]any{"name": "旧", "email": "old@example.com", "platform": "qq"}, nil); status != 200 {
+		t.Fatal("submission without a source", status)
+	}
+	// Their own words, minus line breaks and invisible characters; the ref keeps only a tag or host.
+	h.apply(map[string]any{"name": "林", "email": "lin@example.com", "platform": "netease",
+		"source": " 小红书\u200b上\n刷到的\u202e ", "ref": " xhs-1210<script>\n "}, nil)
+	// Applying again: the new answer wins, the first link stays.
+	h.apply(map[string]any{"name": "林", "email": "lin@example.com", "platform": "netease",
+		"source": "播客《声东击西》", "ref": "github.com"}, nil)
+	s := newWaitlistStore(h.relay.dataDir)
+	byEmail := map[string]WaitlistEntry{}
+	for _, e := range s.entries {
+		byEmail[e.Email] = e
+	}
+	if e := byEmail["old@example.com"]; e.Source != "" || e.Ref != "" {
+		t.Fatalf("old page entry %+v", e)
+	}
+	if e := byEmail["lin@example.com"]; e.Source != "播客《声东击西》" || e.Ref != "xhs-1210script" {
+		t.Fatalf("entry %+v", e)
+	}
+	if got := plainText(" 小红书\u200b上\n刷到的\u202e "); got != "小红书上 刷到的" {
+		t.Fatalf("plainText %q", got)
+	}
+	// Re-applying without a source (an old page) keeps the answer already given.
+	h.apply(map[string]any{"name": "林", "email": "lin@example.com", "platform": "qq"}, nil)
+	if e := newWaitlistStore(h.relay.dataDir).entries; e[len(e)-1].Source != "播客《声东击西》" {
+		t.Fatalf("source lost %+v", e)
+	}
+}
+
 func TestWaitlistCORSAndRateLimit(t *testing.T) {
 	h := setup(t)
 	q, _ := http.NewRequest(http.MethodOptions, h.api.URL+"/v1/waitlist", nil)

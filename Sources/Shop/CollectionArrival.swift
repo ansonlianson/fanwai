@@ -68,9 +68,12 @@ struct KraftWrapper: View {
             for bar in descendants(window).compactMap({ $0 as? UITabBar }) where !bar.isHidden {
                 let all = descendants(bar)
                 let controls = all.compactMap { $0 as? UIControl }.filter { !$0.isHidden && $0.bounds.width > 30 }
-                let target = controls.first { $0.accessibilityLabel == "收藏" }
+                // The tab is 「唱片墙」 since 0.5.53; looking for 「收藏」 found nothing, and the flight then flashed the record
+                // in place (anson 12-10 「点击收藏还是会闪一下」).
+                let names: Set<String> = ["唱片墙", "收藏"]
+                let target = controls.first { names.contains($0.accessibilityLabel ?? "") }
                     ?? controls.sorted { $0.convert($0.bounds,to:nil).minX < $1.convert($1.bounds,to:nil).minX }
-                    .enumerated().first { $0.offset == bar.items?.firstIndex(where: { $0.title == "收藏" }) }?.element
+                    .enumerated().first { $0.offset == bar.items?.firstIndex(where: { names.contains($0.title ?? "") }) }?.element
                 if let target, let icon = descendants(target).first(where: { $0 is UIImageView && $0.bounds.width > 12 && !$0.isHidden }) {
                     return CollectionTabTarget(bar:bar.convert(bar.bounds,to:nil),icon:icon)
                 }
@@ -112,31 +115,20 @@ struct CollectionArrivalView: View {
                 let origin = arrival.origin.isEmpty ? CGRect(x:proxy.size.width/2-80,y:180,width:160,height:160)
                     : arrival.origin.offsetBy(dx:-offset.x,dy:-offset.y)
                 if let target = arrival.target, !reduceMotion {
-                    let x = target.iconFrame.midX-offset.x, barTop = target.bar.minY-offset.y
-                    let rise = 1-smooth(time/0.22), retreat = smooth((time-0.82)/0.22)
-                    let bounce = time >= 0.72 && time <= 0.88 ? 2*sin((time-0.72)/0.16 * .pi) : 0
-                    let top = barTop-72+78*max(rise,retreat)+bounce
+                    // Into the 唱片墙 tab of the dock: the record shrinks along a curve onto its icon and is gone as it
+                    // lands; the icon then nods (0.5.70 (98): the old receiver crate stood above a bar that is a glass
+                    // dock now).
+                    let icon = target.iconFrame.offsetBy(dx:-offset.x,dy:-offset.y)
                     let t = min(1,max(0,(time-0.04)/0.76))
-                    let size = CGSize(width:90,height:90*origin.height/max(1,origin.width))
-                    let destination = CGRect(x:x-size.width/2,y:barTop-26,width:size.width,height:size.height)
-                    ZStack(alignment:.topLeading) {
-                        CrateLining().frame(width:108,height:72).position(x:x,y:top+36)
-                        if time < 0.82 {
-                            PhysicalObject(entity:arrival.entity,showsDisc:true,discLeading:0.18,size:origin.size)
-                                .modifier(SleeveFlight(progress:t,start:origin,end:destination))
-                                .opacity(min(1,time/0.08))
-                        }
-                        WallSidePanels().frame(width:120,height:72).position(x:x,y:top+36)
-                        WallCrateFront().frame(width:120,height:32).position(x:x,y:top+58)
+                    let side: CGFloat = 26
+                    let destination = CGRect(x:icon.midX-side/2,y:icon.midY-side/2,width:side,height:side*origin.height/max(1,origin.width))
+                    if time < 0.82 {
+                        PhysicalObject(entity:arrival.entity,showsDisc:true,discLeading:0.18,size:origin.size)
+                            .modifier(SleeveFlight(progress:t,start:origin,end:destination))
+                            .opacity(min(1,time/0.08) * (1-smooth((t-0.78)/0.22)))
                     }
-                    .frame(width:proxy.size.width,height:proxy.size.height,alignment:.topLeading)
-                    // The native bar is in front of the receiver and the object.
-                    .mask(alignment:.top) { Rectangle().frame(height:max(0,barTop)) }
-                } else {
-                    PhysicalObject(entity:arrival.entity,showsDisc:true,size:origin.size)
-                        .position(x:origin.midX,y:origin.midY)
-                        .opacity(sin(min(1,time/0.2) * .pi))
                 }
+                // With Reduce Motion, or no tab to fly to, nothing moves or flashes: the star and the toast say it.
             }
             .task {
                 started = Date()
@@ -144,9 +136,11 @@ struct CollectionArrivalView: View {
                 print("P15_COLLECTION_FLIGHT",Date().timeIntervalSince1970,"reduce",reduceMotion,"target",arrival.target?.iconFrame as Any,"bar",arrival.target?.bar as Any)
                 #endif
                 do {
-                    try await Task.sleep(for:.milliseconds(reduceMotion ? 0 : 860))
+                    // Nothing flies without a tab to fly to or with Reduce Motion: the toast comes at once.
+                    let flies = arrival.target != nil && !reduceMotion
+                    try await Task.sleep(for:.milliseconds(flies ? 860 : 0))
                     arrival.target?.acknowledge(reduceMotion:reduceMotion)
-                    try await Task.sleep(for:.milliseconds(200))
+                    try await Task.sleep(for:.milliseconds(flies ? 200 : 0))
                     if !Task.isCancelled { completed() }
                 } catch {}
             }

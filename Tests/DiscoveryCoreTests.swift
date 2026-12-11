@@ -194,7 +194,10 @@ import XCTest
         let game = SeedLibraryBridge.entity(for: id("game"), in: library)
         XCTAssertEqual(game.kind, .game)
         let links = WorkDestinations.links(game, library: library, lead: nil)
-        XCTAssertFalse(links.contains { $0.url.host?.contains("douban") == true })
+        // 0.5.70 (99), anson 12-10: a game has its page on Douban too — searched there (in the app first) when none is known.
+        let douban = try XCTUnwrap(links.first { $0.title == "豆瓣" })
+        XCTAssertTrue(douban.search)
+        XCTAssertEqual(douban.app?.scheme, "douban")
         let music = SeedLibraryBridge.entity(for: id("piece"), in: library)
         // anson 11-18 14:20: nothing to listen to later until a version is found; the page offers 能听的版本.
         XCTAssertEqual(EntityActions.labels(music, library: library), [])

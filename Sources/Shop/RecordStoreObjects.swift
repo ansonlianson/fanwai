@@ -79,6 +79,7 @@ struct PhysicalObject: View {
             if kind.objectKind == .song && showsDisc {
                 SpinningRecord(size: width * 0.92, label: palette.ac.color, playing: isPlaying && !reduceMotion)
                     .frame(width: width * 0.92, height: width * 0.92)
+                    .overlay { DiscSheen() }
                     .overlay {
                         Circle().strokeBorder(LinearGradient(colors: [.white.opacity(0.48), .white.opacity(0.08), .white.opacity(0.27)],
                             startPoint: .topTrailing, endPoint: .bottomLeading), lineWidth: 0.75)
@@ -246,9 +247,8 @@ struct PhysicalObject: View {
         case .song, .film, .game, .book, .manga:
             // 0.5.51 covers v4: the same stand-in the shop's photographed objects use.
             GeometryReader { proxy in
-                Image(uiImage: PrintedCoverArt.face(PrintedFace(seed: kind, title: title, creator: subtitle),
-                                                    size: CGSize(width: proxy.size.width * 3, height: proxy.size.height * 3)))
-                    .resizable().interpolation(.high)
+                PrintedFaceImage(face: PrintedFace(seed: kind, title: title, creator: subtitle),
+                                 pixels: CGSize(width: proxy.size.width * 3, height: proxy.size.height * 3))
             }
             .opacity(printed ? 1 : 0)
             .background(PaperStock())
@@ -329,27 +329,28 @@ private final class RotatingDiscView:UIView {
     }
 }
 @MainActor private enum DiscTexture {
+    /// The turning record: the shop's vinyl (grooves, track gaps, run-out, rim — 0.5.70 (99), anson 12-11 「黑胶的材质一直很
+    /// 缺失」) with the work's colour on its label. Its sheen is not in here: a record turning under a lamp keeps its
+    /// highlight where the lamp is, so the sheen is laid over the spinning layer (`DiscSheen`).
     static func image(label:Color) -> UIImage {
-        let color=UIColor(label), size:CGFloat=256
-        return CrateV3Materials.image(key:"disc-p29:\(color.description)",size:CGSize(width:size,height:size)) { c in
-            UIColor(white:0.045,alpha:1).setFill(); c.fillEllipse(in:CGRect(x:0,y:0,width:size,height:size))
-            c.setStrokeColor(UIColor.white.withAlphaComponent(0.17).cgColor); c.setLineWidth(0.45)
-            for r in stride(from:size*0.18,through:size*0.49,by:size/145) { c.strokeEllipse(in:CGRect(x:size/2-r,y:size/2-r,width:r*2,height:r*2)) }
-            c.saveGState(); c.addEllipse(in:CGRect(x:0,y:0,width:size,height:size)); c.clip()
-            for degrees:CGFloat in [30,210] {
-                c.saveGState(); c.translateBy(x:size/2,y:size/2); c.rotate(by:degrees * .pi/180)
-                let beam=UIBezierPath(); beam.move(to:.zero); beam.addLine(to:CGPoint(x:size,y:-size*0.25)); beam.addLine(to:CGPoint(x:size,y:size*0.25)); beam.close()
-                beam.addClip()
-                let light = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(),
-                    colors: [UIColor.white.withAlphaComponent(0).cgColor, UIColor.white.withAlphaComponent(0.33).cgColor, UIColor.white.withAlphaComponent(0).cgColor] as CFArray,
-                    locations: [0, 0.48, 1])!
-                c.drawLinearGradient(light, start: CGPoint(x: size*0.45, y: -size*0.25),
-                    end: CGPoint(x: size*0.45, y: size*0.25), options: [.drawsBeforeStartLocation, .drawsAfterEndLocation])
-                c.restoreGState()
-            }; c.restoreGState()
-            color.setFill(); c.fillEllipse(in:CGRect(x:size*0.35,y:size*0.35,width:size*0.3,height:size*0.3))
+        let color=UIColor(label), size:CGFloat=512
+        // The grooves are read straight from disk (the lazy loader would hand back a blank the first time, and this
+        // picture is cached); 512 pixels at scale 1 is the texture's own size.
+        return CrateV3Materials.image(key:"disc-v99:\(color.description)",size:CGSize(width:size,height:size),scale:1) { c in
+            ShopPlates.shared.requiredImage("world-b","kit/disc-grooves.png").draw(in:CGRect(x:0,y:0,width:size,height:size))
+            let label=size*0.335
+            color.setFill(); c.fillEllipse(in:CGRect(x:size/2-label,y:size/2-label,width:label*2,height:label*2))
+            UIColor(white:0,alpha:0.18).setStroke(); c.setLineWidth(size*0.004)
+            c.strokeEllipse(in:CGRect(x:size/2-label*0.82,y:size/2-label*0.82,width:label*1.64,height:label*1.64))
             UIColor(white:0.05,alpha:1).setFill(); c.fillEllipse(in:CGRect(x:size*0.4825,y:size*0.4825,width:size*0.035,height:size*0.035))
         }
+    }
+}
+/// The lamp's sheen on a record, which stays put while the record turns under it.
+struct DiscSheen: View {
+    var body: some View {
+        Image(uiImage: ShopPlates.shared.requiredImage("world-b", "kit/disc-sheen.png")).resizable()
+            .blendMode(.screen).allowsHitTesting(false).accessibilityHidden(true)
     }
 }
 
@@ -358,6 +359,7 @@ struct RecordDisc: View {
     var label: Color = ArtworkPalette.fallback.ac.color
     var body: some View {
         Image(uiImage:DiscTexture.image(label:label)).resizable().frame(width:size,height:size)
+            .overlay { DiscSheen() }
             .shadow(color:.black.opacity(0.5),radius:5,y:4)
     }
 }

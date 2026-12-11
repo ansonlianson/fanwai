@@ -100,6 +100,16 @@ struct DiscoveryDiagnostics: Sendable {
         guard let last = read(subject, namespace: namespace), let failures = last.consecutiveFailures, failures > 0 else { return false }
         // Older releases recorded a relay budget refusal as a plain HTTP 503.
         if last.outcome == "http-503" { return false }
+        // 0.5.70: a try that never reached an answer — offline, a timeout, the service down or busy — says nothing
+        // about the song and spent nothing. Two of those used to stop every later visit from looking the song up:
+        // the page showed its progress for a moment and then 「没连上资料」, with no request sent. They now hold the
+        // next automatic try back for a minute and a half only.
+        let outcome = last.outcome
+        if outcome.hasPrefix("network-") || outcome == "timeout" || outcome.hasPrefix("http-5") || outcome == "http-429" || outcome == "model-connection" {
+            // After five in a row it is not a passing fault: half an hour between automatic tries, so a song whose
+            // lookup always times out is not asked (and possibly paid) for on every visit.
+            return now.timeIntervalSince(last.date) < (failures > 4 ? 30 * 60 : 90)
+        }
         return failures > 1 || now.timeIntervalSince(last.date) < 30 * 60
     }
     static func category(_ error: Error) -> String {

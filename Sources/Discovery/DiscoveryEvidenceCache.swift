@@ -48,8 +48,7 @@ struct DiscoveryEvidenceCache: Sendable {
         }
         if let url = file(subject, namespace: namespace), let data = try? Data(contentsOf: url),
            let entry = try? JSONDecoder().decode(Entry.self, from: data), compatible(entry) { return entry }
-        guard let directory, let files = try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil) else { return nil }
-        return files.filter { $0.pathExtension == "json" }.compactMap { file -> Entry? in
+        return saved(subject.id).compactMap { file -> Entry? in
             guard let bytes = try? Data(contentsOf: file), let entry = try? JSONDecoder().decode(Entry.self, from: bytes), compatible(entry) else { return nil }
             return entry
         }.max { $0.fetchedAt < $1.fetchedAt }
@@ -65,6 +64,22 @@ struct DiscoveryEvidenceCache: Sendable {
         }
         archive(entry)
         try? data.write(to: url, options: .atomic)
+        if let directory {
+            EvidenceIndex.shared.note(entry.subject.id, files: [url, url.deletingLastPathComponent().appendingPathComponent("last-good-" + url.lastPathComponent)], in: directory)
+        }
+    }
+    /// The saved answers about one subject. The folder holds one or two files per song ever looked up; opening and
+    /// decoding all of them to find these few cost the main thread 20–100 ms at the start of every lookup, each time a
+    /// page without a story was drawn, and on every return to the app (0.5.70). The folder is read once and indexed.
+    private func saved(_ subjectID: String) -> [URL] {
+        guard let directory else { return [] }
+        return EvidenceIndex.shared.files(subjectID, in: directory)
+    }
+    /// Reads the folder ahead of the first lookup, off the main thread.
+    func warm() {
+        guard let directory else { return }
+        // At the priority of the lookup that may wait for it: the scan holds the index's lock.
+        Task.detached(priority: .userInitiated) { _ = EvidenceIndex.shared.files("", in: directory) }
     }
     private func answerDirectory(_ subject: LeadSubject, namespace: String) -> URL? {
         file(subject, namespace: namespace).map { $0.deletingLastPathComponent().appendingPathComponent("answers/" + $0.deletingPathExtension().lastPathComponent) }
@@ -86,8 +101,8 @@ struct DiscoveryEvidenceCache: Sendable {
         var result: [String: Entry] = [:]
         if let latest = read(subject, namespace: namespace), (try? latest.decode()) != nil { result[latest.fingerprint] = latest }
         if let previous = recovery(subject, namespace: namespace) { result[previous.fingerprint] = previous }
-        var files: [URL] = []
-        for folder in [directory, answerDirectory(subject, namespace: namespace)].compactMap({ $0 }) {
+        var files = saved(subject.id)
+        if let folder = answerDirectory(subject, namespace: namespace) {
             files += (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil))?.filter { $0.pathExtension == "json" } ?? []
         }
         for file in files {
@@ -104,8 +119,7 @@ struct DiscoveryEvidenceCache: Sendable {
     /// A malformed newer answer must not destroy an older paid, readable answer.
     /// Uses the same identity compatibility rules, never another provider call.
     func recovery(_ subject: LeadSubject, namespace: String) -> Entry? {
-        guard let directory, let files = try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil) else { return nil }
-        return files.filter { $0.pathExtension == "json" }.compactMap { file -> Entry? in
+        saved(subject.id).compactMap { file -> Entry? in
             guard let data = try? Data(contentsOf: file), let entry = try? JSONDecoder().decode(Entry.self, from: data),
                   entry.namespace == namespace, entry.subject.id == subject.id, entry.subject.kind == subject.kind,
                   (try? entry.decode()) != nil else { return nil }
@@ -122,5 +136,45 @@ struct DiscoveryEvidenceCache: Sendable {
         guard let data = try? encoder.encode(raw) else { return }
         write(.init(subject: subject, namespace: namespace, visibleText: String(decoding: data, as: UTF8.self),
             observedURLs: raw.observedURLs ?? [], usage: raw.transportUsage, researchSeconds: seconds, fetchedAt: Date()))
+    }
+}
+
+/// Which files in an evidence folder are about which subject. One pass over the folder per process (and again only if
+/// something other than this cache changed it); `write` keeps it current.
+private final class EvidenceIndex: @unchecked Sendable {
+    static let shared = EvidenceIndex()
+    private struct Folder { var modified: Date?; var files: [String: Set<URL>] }
+    private struct Head: Decodable { struct Subject: Decodable { let id: String }; let subject: Subject }
+    private let lock = NSLock()
+    private var folders: [String: Folder] = [:]
+
+    private static func modified(_ directory: URL) -> Date? {
+        (try? FileManager.default.attributesOfItem(atPath: directory.path))?[.modificationDate] as? Date
+    }
+    private static func scan(_ directory: URL) -> [String: Set<URL>] {
+        var result: [String: Set<URL>] = [:]
+        let files = (try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)) ?? []
+        let decoder = JSONDecoder()
+        for file in files where file.pathExtension == "json" {
+            guard let data = try? Data(contentsOf: file, options: .mappedIfSafe), let head = try? decoder.decode(Head.self, from: data) else { continue }
+            result[head.subject.id, default: []].insert(file)
+        }
+        return result
+    }
+    func files(_ subjectID: String, in directory: URL) -> [URL] {
+        lock.lock(); defer { lock.unlock() }
+        let stamp = Self.modified(directory)
+        if let folder = folders[directory.path], folder.modified == stamp { return Array(folder.files[subjectID] ?? []) }
+        let folder = Folder(modified: stamp, files: Self.scan(directory))
+        folders[directory.path] = folder
+        return Array(folder.files[subjectID] ?? [])
+    }
+    /// After this cache's own write: the new files join the index, and the folder's new date is the one it was read at.
+    func note(_ subjectID: String, files: [URL], in directory: URL) {
+        lock.lock(); defer { lock.unlock() }
+        guard var folder = folders[directory.path] else { return }
+        for file in files where FileManager.default.fileExists(atPath: file.path) { folder.files[subjectID, default: []].insert(file) }
+        folder.modified = Self.modified(directory)
+        folders[directory.path] = folder
     }
 }

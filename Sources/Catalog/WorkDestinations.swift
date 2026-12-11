@@ -16,6 +16,9 @@ struct PageLink: Identifiable, Hashable, Sendable {
     let url: URL
     /// Opens a results page rather than the work's own page.
     let search: Bool
+    /// The site's own app, tried first; the web address only when no app takes it (0.5.70 (98), anson 12-10: Douban's
+    /// mobile site kept throwing ads over its search results).
+    var app: URL? = nil
     var id: String { title }
     var symbol: String { search ? "magnifyingglass" : watch ? "play.fill" : "arrow.up.right" }
     var watch: Bool { ["Apple Music", "YouTube", "哔哩哔哩", "niconico"].contains(title) && !search }
@@ -50,9 +53,12 @@ struct PageLink: Identifiable, Hashable, Sendable {
         let name = lead?.original ?? entity.title
         let pages = work?.discovery?.pages ?? []
         var out: [PageLink] = []
-        func add(_ title: String, _ url: URL?, search: Bool = false) {
+        func add(_ title: String, _ url: URL?, search: Bool = false, app: URL? = nil) {
             guard let url, !out.contains(where: { $0.title == title }) else { return }
-            out.append(.init(title: title, url: url, search: search))
+            // Every Douban address opens the Douban app first (0.5.70 (99), anson 12-10 「有一些作品可以直接跳转豆瓣，还是跳到
+            // 网页去了，优先跳 APP」): its search under this name, where the work is the first result — the app's own address
+            // for one entry is not published, and a wrong one lands on its home page with no way to tell.
+            out.append(.init(title: title, url: url, search: search, app: app ?? (isDouban(url) ? doubanApp(name) : nil)))
         }
         switch entity.kind {
         case .video:
@@ -64,16 +70,16 @@ struct PageLink: Identifiable, Hashable, Sendable {
             let query = videoQuery(name, creator: lead?.creator ?? entity.subtitle)
             add("哔哩哔哩", search("https://search.bilibili.com/all", "keyword", query), search: true)
             add("YouTube", search("https://www.youtube.com/results", "search_query", query), search: true)
-        case .film, .tv, .book, .manga:
+        case .film, .tv, .book, .manga, .game:
+            // The work's own pages first; searches only fill what is left (0.5.70 (96), anson 12-10 「剧集还不能让我
+            // 方便的直接去豆瓣搜」: with no Douban page known, Douban's search under the name). Games too since 99
+            // (anson 12-10 「这个游戏在豆瓣明明也有这个专题页，为什么不给个豆瓣的链接」).
             if let own, isDouban(own) { add("豆瓣", own) }
             for page in pages where page.title != "TMDB" { add(page.title, URL(string: page.url)) }
             if let wiki = knownArticle ?? extra?.wiki { add("维基百科", wiki) }
-            else { add("维基百科", wikiSearch(entity, lead: lead), search: true) }
             for page in pages where page.title == "TMDB" { add(page.title, URL(string: page.url)) }
-        case .game:
-            for page in pages { add(page.title, URL(string: page.url)) }
-            if let wiki = knownArticle ?? extra?.wiki { add("维基百科", wiki) }
-            else { add("维基百科", wikiSearch(entity, lead: lead), search: true) }
+            add("豆瓣", search("https://m.douban.com/search/", "query", name), search: true, app: doubanApp(name))
+            add("维基百科", wikiSearch(entity, lead: lead), search: true)
         case .person, .group:
             if let own, isDouban(own) { add("豆瓣", own) }
             if let wiki = knownArticle ?? extra?.wiki { add("维基百科", wiki) }
@@ -217,9 +223,21 @@ struct PageLink: Identifiable, Hashable, Sendable {
         if on("nicovideo.jp") { return "niconico" }
         return nil
     }
+    /// Douban's app, searching for the name: 「douban:///search?q=」 (the form iOS shortcuts use).
+    nonisolated static func doubanApp(_ name: String) -> URL? {
+        guard !name.isEmpty, var parts = URLComponents(string: "douban:///search") else { return nil }
+        parts.queryItems = [.init(name: "q", value: name)]
+        return parts.url
+    }
     private static func isDouban(_ url: URL) -> Bool {
         let host = url.host?.lowercased() ?? ""
         return host == "douban.com" || host.hasSuffix(".douban.com")
+    }
+    /// The Douban app's search under this name when the address is Douban's; nil for any other site.
+    nonisolated static func doubanAppIfDouban(_ url: URL, name: String) -> URL? {
+        let host = url.host?.lowercased() ?? ""
+        guard host == "douban.com" || host.hasSuffix(".douban.com") else { return nil }
+        return doubanApp(name)
     }
     private static func search(_ base: String, _ field: String, _ query: String) -> URL? {
         guard !query.isEmpty, var parts = URLComponents(string: base) else { return nil }

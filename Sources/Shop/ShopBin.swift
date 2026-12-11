@@ -75,6 +75,7 @@ struct ShopBinStrip<Hit: View>: View {
     @ViewBuilder var hit: (ShopBinEntry, CGRect) -> Hit
 
     var body: some View {
+        let _ = PerfAction.body("ShopBinStrip")
         let plates = ShopPlates.shared
         let k = width / ShopPlates.plateWidth * scale
         let leadW = plates.tile(stock)?.width ?? 385
@@ -149,6 +150,7 @@ struct ShopBinTile: View {
     /// Bottom of the front board, in plate pixels: a sinking sleeve is never drawn below it.
     static let frontBottom: CGFloat = 2196
     var body: some View {
+        let _ = PerfAction.body("ShopBinTile")
         let plates = ShopPlates.shared
         let folder = "tiles/" + entry.kind
         if let tile = plates.tile(entry.kind) {
@@ -294,6 +296,7 @@ private struct CachedShopSprite: View {
     }
 
     var body: some View {
+        let _ = PerfAction.body("CachedShopSprite")
         let bucket = ShopSpriteCache.pixelBucket(for: height)
         let chosen = ShopCover.resolveArtwork(artwork: artwork, work: work, catalog: library.catalog, store: store)
         let width = source.crop.width * (height / source.crop.height)
@@ -398,16 +401,20 @@ private struct CachedShopSprite: View {
         let scale = CGFloat(targetPixels) / max(1, source.crop.height)
         // 0.5.51: a series has no picture → its own box set, in the Blu-ray's frame so nothing moves.
         if face.kind == .tv, kind == "bd" {
-            let box = PrintedCoverArt.boxSet(face, size: CGSize(width: round(source.crop.width * scale), height: round(source.crop.height * scale)))
-            cache.setObject(box, forKey: key as NSString, cost: Int(box.size.width * box.size.height) * 4)
+            // Painted off the main thread, like the faces below (0.5.70).
+            let boxSize = CGSize(width: round(source.crop.width * scale), height: round(source.crop.height * scale))
+            let job = Task.detached(priority: .userInitiated) { PrintedCoverArt.boxSet(face, size: boxSize) as UIImage? }
+            inflight[key] = job
+            let box = await job.value
+            inflight[key] = nil
+            if let box { cache.setObject(box, forKey: key as NSString, cost: Int(box.size.width * box.size.height) * 4) }
             return box
         }
         let quadSize = ShopHomography.size(source.quad)
         let cardSize = CGSize(width: max(24, round(quadSize.width * scale)), height: max(24, round(quadSize.height * scale)))
-        let card = PrintedCoverArt.face(face, size: cardSize)
         let shell = ShopPlates.shared.requiredImage(source.folder, source.file)
         let job = Task.detached(priority: .userInitiated) {
-            SpriteCompositor.composite(source: source, cover: card, shell: shell, targetPixels: targetPixels)
+            SpriteCompositor.composite(source: source, cover: PrintedCoverArt.face(face, size: cardSize), shell: shell, targetPixels: targetPixels)
         }
         inflight[key] = job
         let result = await job.value
@@ -518,37 +525,15 @@ struct ShopNoteHit: View {
             .accessibilityLabel(title + (caption.isEmpty ? "" : "，" + caption))
             .accessibilityIdentifier("shop-work-" + id)
             .popover(isPresented: showing, attachmentAnchor: .rect(.bounds), arrowEdge: nearTop ? .top : .bottom) {
-                VStack(alignment: .leading, spacing: 9) {
-                    HStack(alignment: .top, spacing: 12) {
-                        Text(title).font(.system(size: 16, weight: .semibold)).fixedSize(horizontal: false, vertical: true)
-                        Spacer(minLength: 4)
-                        Button { annotating = nil } label: { Image(systemName: "xmark").font(.system(size: 11, weight: .semibold)) }
-                            .buttonStyle(.plain).frame(width: 25, height: 25).accessibilityLabel("关闭注释")
-                    }
-                    if !caption.isEmpty { Text(caption).font(.system(size: 11.5)).foregroundStyle(.secondary) }
-                    if !note.isEmpty {
-                        Text(note).font(.system(size: 14)).lineSpacing(3).fixedSize(horizontal: false, vertical: true)
-                    }
-                    LazyVGrid(columns: [GridItem(.flexible(), spacing: 8, alignment: .leading), GridItem(.flexible(), spacing: 8, alignment: .leading)],
-                              alignment: .leading, spacing: 8) {
-                        ForEach(actions()) { a in
-                            Button(role: a.role) {
-                                annotating = nil
-                                Task { @MainActor in try? await Task.sleep(for: .milliseconds(220)); a.action() }
-                            } label: {
-                                HStack(spacing: 5) {
-                                    if a.symbol == ShopNoteAction.trailMark { TrailMark(size: 13) }
-                                    else if let symbol = a.symbol { Image(systemName: symbol).font(.system(size: 11.5, weight: .semibold)) }
-                                    Text(a.title).lineLimit(1).fixedSize()
-                                }.frame(maxWidth: .infinity)
-                            }
-                            .font(.system(size: 12.5, weight: .medium)).buttonStyle(.glass)
-                            .accessibilityIdentifier("shop-note-" + a.title)
-                        }
-                    }.padding(.top, 4)
-                }.padding(18).frame(width: 286)
+                // The same paper slip the record wall uses (AUDIT-1210 ⑦, anson 12-10 「按建议」): the system's dark
+                // bubble is gone, and so is the model's sentence about the work — the crate's tag already says why.
+                ShopNoteSlip(title: title, caption: caption, actions: actions()) { action in
+                    annotating = nil
+                    if let action { Task { @MainActor in try? await Task.sleep(for: .milliseconds(220)); action() } }
+                }
+                    .presentationBackground { CluePaperSurface() }
                     .presentationCompactAdaptation(.popover)
-                    .preferredColorScheme(.dark)
+                    .preferredColorScheme(.light)
             }
             .padding(.leading, rect.minX).padding(.top, rect.minY)
     }
@@ -579,5 +564,48 @@ struct ShopObject: View {
         } else {
             PhysicalObject(entity: entity, scale: height / PhysicalObject.baseSize(for: entity.kind).height, palette: palette, showsDisc: false)
         }
+    }
+}
+
+/// The crate card's slip: the record wall's paper, its title and tag, and the actions in columns (0.5.70 (97)).
+struct ShopNoteSlip: View {
+    let title: String
+    let caption: String
+    let actions: [ShopNoteAction]
+    /// Closes the slip; with an action, runs it once the slip has gone.
+    let finish: (( () -> Void)?) -> Void
+    var body: some View {
+        let red = Color(red: 154/255, green: 59/255, blue: 44/255)
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(alignment: .top, spacing: 12) {
+                Text(title).font(.custom(DesignFonts.editorialName, fixedSize: 19)).foregroundStyle(CluePaper.ink)
+                    .lineLimit(2).fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 4)
+                Button { finish(nil) } label: {
+                    Image(systemName: "xmark").font(.system(size: 11, weight: .semibold)).foregroundStyle(CluePaper.ink2)
+                }.buttonStyle(.plain).frame(width: 25, height: 25).accessibilityLabel("关闭注释")
+            }
+            if !caption.isEmpty {
+                Text(caption).font(.system(size: 12.5)).foregroundStyle(CluePaper.ink2).lineLimit(1).padding(.top, 4)
+            }
+            CluePaper.rule.frame(height: 0.5).padding(.top, 12)
+            // One row up to five (the wall's slip), two rows of three for six.
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 0), count: actions.count > 5 ? 3 : max(1, actions.count)), spacing: 4) {
+                ForEach(actions) { a in
+                    Button(role: a.role) { finish(a.action) } label: {
+                        VStack(spacing: 5) {
+                            if let symbol = a.symbol {
+                                WallSlipIcon(symbol: symbol == ShopNoteAction.trailMark ? "trail" : symbol)
+                                    .foregroundStyle(a.role == .destructive ? red : CluePaper.accent)
+                            }
+                            Text(a.title).font(.system(size: 11.5, weight: .medium)).lineLimit(1).minimumScaleFactor(0.8)
+                                .frame(height: 14).foregroundStyle(a.role == .destructive ? red : CluePaper.ink)
+                        }.frame(maxWidth: .infinity, minHeight: 50).contentShape(.rect)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("shop-note-" + a.title)
+                }
+            }.padding(.top, 6)
+        }.padding(.horizontal, 18).padding(.top, 16).padding(.bottom, 8).frame(width: 300)
     }
 }

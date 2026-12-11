@@ -27,7 +27,7 @@ struct UsageEntry: Codable, Identifiable, Equatable, Sendable {
         case lookup, story, relations, deep
         /// Shown only when it was not the ordinary lookup of a page.
         var label: String? {
-            switch self { case .lookup: nil; case .story: "补幕后"; case .relations: "线索"; case .deep: "深挖" }
+            switch self { case .lookup: nil; case .story: "补故事"; case .relations: "线索"; case .deep: "深挖" }
         }
     }
     var id = UUID()

@@ -122,9 +122,10 @@ import UIKit
         star(app)
         let receipt = try! JSONSerialization.jsonObject(with: Data((app.otherElements["now-mini-player"].value as! String).utf8)) as! [String:Any]
         let target = receipt["target"] as! [Double]
-        print("P15_COLLECTION_TARGET",target,"native tab",app.tabBars.buttons["收藏"].frame)
+        print("P15_COLLECTION_TARGET",target,"native tab",app.tabBars.buttons["唱片墙"].frame)
         XCTAssertGreaterThan(target[2],12)
-        XCTAssertTrue(app.tabBars.buttons["收藏"].frame.contains(CGPoint(x:target[0]+target[2]/2,y:target[1]+target[3]/2)))
+        // The dock's tab is 唱片墙 since 0.5.65; the flight lands on its icon (0.5.70 (98)).
+        XCTAssertTrue(app.tabBars.buttons["唱片墙"].frame.contains(CGPoint(x:target[0]+target[2]/2,y:target[1]+target[3]/2)))
         XCTAssertTrue(app.staticTexts["now-feedback"].label.hasPrefix("已收藏《"))
         capture(app, "saved-album")
         Thread.sleep(forTimeInterval: 0.4)
@@ -133,7 +134,7 @@ import UIKit
         app.navigationBars.buttons.element(boundBy: 0).tap()
         XCTAssertFalse(app.buttons["now-save"].exists, "此刻 has no ☆ of its own: it would cover the record")
         star(app)
-        app.tabBars.buttons["收藏"].tap()
+        app.tabBars.buttons["唱片墙"].tap()
         let pool = app.buttons["shop-work-apple:song:1840141274"], album = app.buttons["shop-work-apple:album:1840140991"]
         XCTAssertTrue(pool.waitForExistence(timeout: 5)); XCTAssertTrue(album.exists)
         if state["systemReduceMotion"] as? Bool == true { capture(app,"reduce-motion-collection") }

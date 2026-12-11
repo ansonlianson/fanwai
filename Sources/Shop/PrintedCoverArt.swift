@@ -64,15 +64,31 @@ struct PrintedFace: Hashable, Sendable {
 /// shop's typed sticker; a film a dark poster with its billing block; a series a box set; manga screentone
 /// with a red obi; a book a cloth colour with an obi band; a game a case with the console band; a person a
 /// silhouette. Nothing printed that is not known.
-@MainActor enum PrintedCoverArt {
-    private static let faces: NSCache<NSString, UIImage> = { let cache = NSCache<NSString, UIImage>(); cache.countLimit = 160; return cache }()
+/// Not bound to the main actor (0.5.70): the drawing is Core Graphics and string drawing into its own bitmap, safe on
+/// any thread, and a page shows several new faces at once — painted in a view's body they held the frame they first
+/// appeared in (3–10 ms each on a phone-class core).
+enum PrintedCoverArt {
+    /// NSCache locks itself.
+    nonisolated(unsafe) private static let faces: NSCache<NSString, UIImage> = { let cache = NSCache<NSString, UIImage>(); cache.countLimit = 240; return cache }()
+    static func key(_ face: PrintedFace, size: CGSize) -> String {
+        "\(face.key)|\(Int(size.width.rounded()))x\(Int(size.height.rounded()))"
+    }
     /// The face that goes on an object's cover quad. Kept: a crate redraws its covers often.
     static func face(_ face: PrintedFace, size: CGSize) -> UIImage {
-        let key = "\(face.key)|\(Int(size.width.rounded()))x\(Int(size.height.rounded()))" as NSString
+        let key = key(face, size: size) as NSString
         if let hit = faces.object(forKey: key) { return hit }
         let image = paint(face, size: size)
         faces.setObject(image, forKey: key)
         return image
+    }
+    /// The face if it was painted before; never paints.
+    static func cached(_ face: PrintedFace, size: CGSize) -> UIImage? {
+        faces.object(forKey: key(face, size: size) as NSString)
+    }
+    /// Paints off the calling thread and keeps the result.
+    static func prepare(_ face: PrintedFace, size: CGSize) async -> UIImage {
+        if let hit = cached(face, size: size) { return hit }
+        return await Task.detached(priority: .userInitiated) { Self.face(face, size: size) }.value
     }
     private static func paint(_ face: PrintedFace, size: CGSize) -> UIImage {
         let format = UIGraphicsImageRendererFormat(); format.scale = 1; format.opaque = true
@@ -352,7 +368,7 @@ struct PrintedFace: Hashable, Sendable {
 
     // MARK: Print helpers
 
-    static let posterTones = [UIColor(red: 38/255, green: 54/255, blue: 72/255, alpha: 1), UIColor(red: 70/255, green: 34/255, blue: 30/255, alpha: 1),
+    nonisolated(unsafe) static let posterTones = [UIColor(red: 38/255, green: 54/255, blue: 72/255, alpha: 1), UIColor(red: 70/255, green: 34/255, blue: 30/255, alpha: 1),
                               UIColor(red: 34/255, green: 58/255, blue: 50/255, alpha: 1), UIColor(red: 60/255, green: 46/255, blue: 26/255, alpha: 1)]
 
     private static func stableIndex(_ text: String, count: Int) -> Int {
@@ -442,6 +458,32 @@ struct PrintedFace: Hashable, Sendable {
         context.fill(CGRect(x: center.x - s * 0.62 - k * 0.35, y: center.y - k, width: k * 0.7, height: k * 2))
         for (dx, dy) in [(0.5, -0.12), (0.68, 0.08)] {
             context.fillEllipse(in: CGRect(x: center.x + s * dx - k * 0.6, y: center.y + s * dy - k * 0.6, width: k * 1.2, height: k * 1.2))
+        }
+    }
+}
+
+/// A stand-in cover on its stock: shown at once if it was painted before, otherwise painted off the main thread and
+/// faded in (0.5.70). The stock underneath is the caller's, so nothing is blank while it waits.
+struct PrintedFaceImage: View {
+    let face: PrintedFace
+    /// The size it is painted at, in pixels.
+    let pixels: CGSize
+    @State private var painted: (key: String, image: UIImage)?
+    var body: some View {
+        let key = PrintedCoverArt.key(face, size: pixels)
+        let image = painted?.key == key ? painted?.image : PrintedCoverArt.cached(face, size: pixels)
+        ZStack {
+            if let image {
+                Image(uiImage: image).resizable().interpolation(.high).transition(.opacity)
+            }
+        }
+        .task(id: key) {
+            guard pixels.width > 1, pixels.height > 1 else { return }
+            // Held here once found: the cache may let it go while the view is still showing it.
+            if let hit = PrintedCoverArt.cached(face, size: pixels) { painted = (key, hit); return }
+            let image = await PrintedCoverArt.prepare(face, size: pixels)
+            guard !Task.isCancelled else { return }
+            withAnimation(.easeOut(duration: 0.2)) { painted = (key, image) }
         }
     }
 }

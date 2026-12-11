@@ -55,14 +55,14 @@ enum RecordingCatalogMatch {
 
     /// A movement's catalogue number survives translations and the catalog's
     /// long concerto title. These are user-selectable results, never aliases.
-    static func query(for source: Work) -> String {
+    static func query(for source: Work, country: String = "jp") -> String {
         let name = source.discovery?.canonicalTitle ?? source.title
         // A piece someone sang is found by the singer: the store lists 我那覇美奈, not the writer
         // 堀込高樹 (anson 12-02, 白く優しく). The composer stays for pieces with no known performer.
         let credit = performers(source).first
             ?? (source.discovery?.layer.isComposition == true ? source.discovery?.composer ?? source.creator : source.creator)
         let key = source.discovery.flatMap { $0.layer == .movement ? catalogueKeys($0.catalogue).first : nil }
-        return (key ?? name) + " " + credit
+        return (key ?? name) + " " + ScriptFold.searchCredit(credit, country: country)
     }
     static func performers(_ source: Work) -> [String] {
         (source.discovery?.performers ?? "").components(separatedBy: CharacterSet(charactersIn: "、,/&，＆／;；"))
@@ -109,7 +109,7 @@ enum RecordingCatalogMatch {
         let names = [lead.original, lead.alias].compactMap { $0 }.filter { !$0.isEmpty }
         for name in names.prefix(2) {
             if Task.isCancelled { return nil }
-            let ids = (try? await library.catalog.search(name + " " + performer, country: library.country, kind: .song, persist: false, candidateOnly: true)) ?? []
+            let ids = (try? await library.catalog.search(name + " " + ScriptFold.searchCredit(performer, country: library.country), country: library.country, kind: .song, persist: false, candidateOnly: true)) ?? []
             if let match = unique(ids, lead: lead, catalog: library.catalog) { return match }
         }
         return nil

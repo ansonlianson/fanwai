@@ -25,10 +25,9 @@ import XCTest
         front.tap(); sleep(1)
         save(app, name + "-2-held")
 
-        // Open it. The sentence that led here is on the page at once.
+        // Open it. Why it was opened is in the line under its title at once (0.5.70 (97)).
         frontItem(app).tap()
-        XCTAssertTrue(app.staticTexts["lead-arrival"].waitForExistence(timeout: 8)
-                      || app.staticTexts["story-preview"].waitForExistence(timeout: 2))
+        XCTAssertTrue(app.staticTexts["now-identity"].waitForExistence(timeout: 8))
         sleep(2)
         save(app, name + "-3-opened")
 

@@ -69,6 +69,42 @@ import UIKit
         XCTAssertFalse(island.isShowing(stay.subjectID))
     }
 
+    /// 0.5.70: a lookup that fails while the reader is away says why on the island and the Lock Screen card — the
+    /// cause the page shows — and never the progress step it had reached; stopped by the reader, it says so.
+    func testAFailedLookupSaysItsCauseNotItsLastStep() async throws {
+        let recorder = Recorder()
+        let island = DiscoveryIsland(presenter: recorder.presenter)
+        var state: UIApplication.State = .active
+        let background = DiscoveryBackground(applicationState: { state }, timeRemaining: { DiscoveryBackground.pauseMargin },
+                                             island: island, completionFeedback: {})
+        func run(_ id: String, cause: String?, stopped: Bool = false) async throws -> LookupActivityAttributes.ContentState {
+            state = .active
+            var job = DiscoveryJob(subjectID: id, title: "晴天")
+            background.begin(job, card: .init(artist: "周杰伦", album: "叶惠美", artwork: nil), status: { _ in }, interrupt: {})
+            job.phase = .searching; job.searches = 3; job.pages = ["https://a.example/1", "https://b.example/2"]
+            background.update(job)
+            try await Task.sleep(for: .milliseconds(30))
+            XCTAssertEqual(recorder.updates.last?.step, "搜了 3 次 · 读了 2 页")
+            state = .background
+            let ended = recorder.ended.count
+            background.finish(id, title: job.title, summary: "回到番外可以重查", success: false, interrupted: stopped, cause: cause)
+            for _ in 0..<400 where recorder.ended.count == ended { try await Task.sleep(for: .milliseconds(10)) }
+            return try XCTUnwrap(recorder.updates.last)
+        }
+        let balance = try await run("v0570-balance", cause: "模型服务余额不足")
+        XCTAssertEqual(balance.state, "failed")
+        XCTAssertEqual(balance.stepLine, "模型服务余额不足")
+        let unknown = try await run("v0570-unknown", cause: nil)
+        XCTAssertEqual(unknown.state, "failed")
+        XCTAssertEqual(unknown.stepLine, "这次没查成", "no cause known: the general line, never 「搜了 3 次 · 读了 2 页」")
+        let stopped = try await run("v0570-stopped", cause: "模型服务余额不足", stopped: true)
+        XCTAssertEqual(stopped.state, "stopped")
+        XCTAssertEqual(stopped.stepLine, "已停止")
+        XCTAssertNil(DiscoveryIsland.stale(stopped), "only a running lookup goes stale")
+        var running = stopped; running.state = "running"
+        XCTAssertNotNil(DiscoveryIsland.stale(running))
+    }
+
     /// Background time nearly gone: the island says 「回到番外继续」 before the work stops, and the
     /// lookup continues when 番外 is opened again.
     func testIslandPausesBeforeTimeRunsOutAndTheLookupContinuesOnReturn() async throws {

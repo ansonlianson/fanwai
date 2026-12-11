@@ -1,98 +1,102 @@
 import SwiftUI
 import UIKit
 
-/// A name tapped in a story whose identity is not known yet (anson 2026-11-18: the grey
-/// 打开/搜索/复制 sheet is gone). The same catalogues the 搜索 tab asks: the listening
-/// platform's songs, artists and albums, and Wikidata's films, series, games and books, in
-/// the shop's own look. Choosing a row opens that page; nothing is joined by title alone.
-/// A name whose identity is already known never comes here: it opens its page directly.
+/// A name tapped in a story whose identity is not known yet (0.5.70 (96), anson 12-10: 「点击弹出来的窗口是一堆看起来
+/// 没有关联的作品，完全不知道他是谁，也跳转不到创作者介绍」). Who it is, as far as exact sources say: the story's own
+/// sentence about it, its role on this song when the credits name it, the encyclopedia's first sentence; then the
+/// pages that carry exactly this name — the reader's music platform's artist page, the article — or searches that say
+/// they are searches. A work already in the library under exactly this name opens its page. Never the store's songs
+/// whose titles merely contain the name. A name whose identity is known never comes here: it opens its page directly.
 struct NameLookupSheet: View {
     let name: String
+    /// The story's sentence that names it.
+    var context: String? = nil
+    /// 「《Feast》作曲 · 编曲」 when this song's credits name this person.
+    var role: String? = nil
     let onSelect: (WorkID) -> Void
     @Environment(Library.self) private var library
-    @State private var model = UnifiedSearchModel()
+    @Environment(\.openURL) private var openURL
+    @State private var found: StoryNameCard.Found?
 
-    /// Groups that carry the name itself come first; then artists, songs, albums and other works.
-    /// Within a group, rows that carry the name (in the title or the credit) are shown and the
-    /// catalogue's looser guesses are left out; when no row carries it, the guesses are all there is.
-    private var sections: [(UnifiedSearchSection, [WorkID])] {
+    /// Works and people already in the library under exactly this name.
+    private var known: [WorkID] {
         let wanted = LeadMatch.norm(name)
-        func carries(_ id: WorkID) -> Bool {
-            let work = library.catalog.work(id)
-            let title = LeadMatch.norm(SongTitlePresentation(work.title).title), full = LeadMatch.norm(work.title)
-            return !wanted.isEmpty && (title == wanted || full.contains(wanted) || LeadMatch.norm(work.creator).contains(wanted))
-        }
-        func exact(_ id: WorkID) -> Bool {
-            let work = library.catalog.work(id)
-            return LeadMatch.norm(SongTitlePresentation(work.title).title) == wanted || LeadMatch.norm(work.title) == wanted
-        }
-        let order: [UnifiedSearchSection] = [.artists, .songs, .albums, .screen, .games, .books]
-        var groups = order.compactMap { section -> (UnifiedSearchSection, [WorkID], Bool)? in
-            let ids = ids(for: section)
-            guard !ids.isEmpty else { return nil }
-            let named = ids.filter(carries)
-            let shown = named.isEmpty ? ids : named.filter(exact) + named.filter { !exact($0) }
-            return (section, shown, named.contains(where: exact))
-        }
-        // Once some group carries the name, groups of mere guesses add nothing.
-        let anyNamed = groups.contains { group in group.1.contains(where: carries) }
-        if anyNamed { groups.removeAll { group in !group.1.contains(where: carries) } }
-        return (groups.filter { $0.2 } + groups.filter { !$0.2 }).map { ($0.0, $0.1) }
-    }
-    private func ids(for section: UnifiedSearchSection) -> [WorkID] {
-        let remote = model.remote[section] ?? []
-        let local = library.catalog.localMatches(name).filter {
-            !remote.contains($0) && UnifiedSearchSection.of(library.catalog.work($0)) == section
-        }
         var seen = Set<WorkID>()
-        return (remote + local.prefix(3)).filter { seen.insert(library.catalog.canonicalID(for: $0)).inserted }
+        return library.catalog.localMatches(name).filter { id in
+            let work = library.catalog.work(id)
+            let exact = LeadMatch.norm(SongTitlePresentation(work.title).title) == wanted || LeadMatch.norm(work.title) == wanted
+            return exact && seen.insert(library.catalog.canonicalID(for: id)).inserted
+        }.prefix(2).map { $0 }
     }
 
     var body: some View {
-        let groups = sections
-        VStack(alignment: .leading, spacing: 0) {
-            Text(name).font(.system(size: 22, weight: .semibold)).foregroundStyle(ShopStyle.ink).lineLimit(2)
-                .padding(.horizontal, 22).padding(.top, 30).padding(.bottom, 4)
-                .accessibilityAddTraits(.isHeader)
-            List {
-                ForEach(groups, id: \.0) { group in
-                    Section {
-                        ForEach(Array(group.1.prefix(group.0 == groups.first?.0 ? 4 : 3))) { row($0) }
-                    } header: {
-                        Text(group.0.title).font(.system(size: 15, weight: .semibold)).foregroundStyle(ShopStyle.secondary)
-                            .textCase(nil).padding(.top, 2)
-                    }
+        ScrollView {
+            VStack(alignment: .leading, spacing: 0) {
+                Text(name).font(.system(size: 22, weight: .semibold)).foregroundStyle(ShopStyle.ink).lineLimit(2)
+                    .textSelection(.enabled)
+                    .padding(.top, 30).padding(.bottom, role == nil ? 10 : 4)
+                    .accessibilityAddTraits(.isHeader)
+                if let role {
+                    Text(role).font(.system(size: 14)).foregroundStyle(ShopStyle.accent).padding(.bottom, 10)
+                        .accessibilityIdentifier("name-lookup-role")
                 }
-                status(empty: groups.isEmpty)
+                if let summary = found?.summary {
+                    Text(summary).font(.system(size: 15)).foregroundStyle(ShopStyle.ink.opacity(0.88)).lineSpacing(4)
+                        .fixedSize(horizontal: false, vertical: true).padding(.bottom, 10)
+                        .accessibilityIdentifier("name-lookup-summary")
+                }
+                if let context {
+                    Text(context).font(.system(size: 14)).foregroundStyle(ShopStyle.secondary).lineSpacing(3).lineLimit(4)
+                        .padding(.leading, 10)
+                        .overlay(alignment: .leading) { Rectangle().fill(ShopStyle.line).frame(width: 2) }
+                        .padding(.bottom, 14)
+                        .accessibilityIdentifier("name-lookup-context")
+                }
+                ForEach(known, id: \.self) { row($0) }
+                if let found {
+                    ForEach(found.pages) { page in pageRow(page) }
+                    if found.pages.isEmpty && known.isEmpty {
+                        Text("没找到这个名字的资料页").font(.system(size: 13)).foregroundStyle(ShopStyle.tertiary).padding(.top, 8)
+                            .accessibilityIdentifier("name-lookup-empty")
+                    }
+                } else {
+                    Text("在找这个名字的资料…").font(.system(size: 13)).foregroundStyle(ShopStyle.tertiary).padding(.top, 8)
+                        .accessibilityIdentifier("name-lookup-pending")
+                }
             }
-            .listStyle(.plain).listSectionSpacing(.compact).scrollContentBackground(.hidden)
+            .padding(.horizontal, 22).padding(.bottom, 28)
+            .frame(maxWidth: .infinity, alignment: .topLeading)
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .scrollContentBackground(.hidden)
         .foregroundStyle(ShopStyle.ink)
-        .task { model.run(name, scope: .all, library: library) }
-        .onDisappear { model.cancel() }
+        .task(id: name) {
+            found = await StoryNameCard.resolve(name, platform: library.playbackPlatform, country: library.country, credited: role != nil)
+        }
         .accessibilityIdentifier("name-lookup")
     }
 
-    @ViewBuilder private func status(empty: Bool) -> some View {
-        if !model.pending.isEmpty {
-            line(empty ? "在找…" : "还在找…").accessibilityIdentifier("name-lookup-pending")
-        } else if empty, model.failed.isEmpty {
-            line("没找到这个名字").accessibilityIdentifier("name-lookup-empty")
-        } else if empty {
-            HStack(spacing: 4) {
-                Text("没连上资料 ·").foregroundStyle(ShopStyle.tertiary)
-                Button("再找一次") { model.run(name, scope: .all, library: library) }
-                    .buttonStyle(.plain).foregroundStyle(ShopStyle.accent)
+    private func pageRow(_ page: StoryNameCard.Page) -> some View {
+        Button {
+            openURL(page.url) { accepted in
+                if !accepted, let fallback = page.fallback { openURL(fallback) }
             }
-            .font(.system(size: 13)).listRowBackground(Color.clear).listRowSeparator(.hidden)
-            .accessibilityIdentifier("name-lookup-failed")
+        } label: {
+            HStack(spacing: 12) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(page.title).font(.system(size: 16, weight: .semibold)).foregroundStyle(ShopStyle.ink)
+                    Text(page.detail).font(.system(size: 12.5)).foregroundStyle(ShopStyle.secondary)
+                }
+                Spacer(minLength: 0)
+                Image(systemName: page.search ? "magnifyingglass" : "arrow.up.right").font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(ShopStyle.accent)
+            }
+            .padding(.vertical, 12).contentShape(.rect)
         }
+        .buttonStyle(.plain)
+        .overlay(alignment: .bottom) { Rectangle().fill(ShopStyle.line).frame(height: 0.5) }
+        .accessibilityIdentifier("name-page-\(page.title)")
     }
-    private func line(_ text: String) -> some View {
-        Text(text).font(.system(size: 13)).foregroundStyle(ShopStyle.tertiary)
-            .listRowBackground(Color.clear).listRowSeparator(.hidden)
-    }
+
     private func kindWord(_ work: Work) -> String {
         switch work.kind {
         case "电视剧": "剧集"
@@ -116,13 +120,10 @@ struct NameLookupSheet: View {
                     Text([kindWord(work), creator == kindWord(work) ? "" : creator].filter { !$0.isEmpty }.joined(separator: " · "))
                         .font(.system(size: 12.5)).foregroundStyle(ShopStyle.secondary).lineLimit(1)
                 }.frame(maxWidth: .infinity, alignment: .leading)
-            }.contentShape(.rect)
+            }.padding(.vertical, 7).contentShape(.rect)
         }
         .buttonStyle(.plain)
-        .padding(.vertical, 7)
         .overlay(alignment: .bottom) { Rectangle().fill(ShopStyle.line).frame(height: 0.5).padding(.leading, 74) }
-        .listRowInsets(EdgeInsets(top: 0, leading: 22, bottom: 0, trailing: 18))
-        .listRowBackground(Color.clear).listRowSeparator(.hidden)
         .accessibilityIdentifier("name-lookup-\(id.rawValue)")
     }
 }
@@ -149,7 +150,7 @@ struct DeepDiveConfirmation: ViewModifier {
             }
             Button("取消", role: .cancel) {}
         } message: {
-            Text((research.deepEstimate?.text ?? "") + "\n再找一遍原曲、采样、同作歌曲和幕后。已找到的不会被替换。")
+            Text((research.deepEstimate?.text ?? "") + "\n再找一遍原曲、采样、同作歌曲和故事。已找到的不会被替换。")
         }
     }
 }
@@ -163,7 +164,7 @@ struct DeepDiveReceiptHook: ViewModifier {
             guard let receipt = research.deepReceipt else { return }
             if receipt.failed { toast = "深挖没有完成" + (receipt.reason.map { "：" + $0 } ?? ""); return }
             var parts = [receipt.newCards > 0 ? "新增 \(receipt.newCards) 张" : "没有新的卡"]
-            if receipt.storyAdded { parts.append("找到幕后") }
+            if receipt.storyAdded { parts.append("找到故事") }
             toast = "深挖完成 · " + parts.joined(separator: " · ")
         }
     }

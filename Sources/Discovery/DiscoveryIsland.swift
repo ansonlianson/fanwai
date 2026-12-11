@@ -17,6 +17,12 @@ import UIKit
         /// A cover already on the phone (simulator review); written instead of fetching `artwork`.
         var artworkData: Data? = nil
     }
+    /// A running lookup reports at each step, and no step waits longer than a model call (under two minutes). Five
+    /// minutes without a report means the app is gone: the system then marks the island stale and it reads
+    /// 「回到番外继续」 (0.5.70; it used to count on for up to eight hours).
+    nonisolated static func stale(_ state: State) -> Date? {
+        state.state == "running" ? Date().addingTimeInterval(300) : nil
+    }
     /// What actually talks to ActivityKit; a recorder in tests.
     struct Presenter {
         var start: @MainActor (LookupActivityAttributes, State) -> String?
@@ -76,9 +82,12 @@ import UIKit
         SystemEntryLog.note("island: paused")
     }
 
-    func failed(_ id: String, stopped: Bool) {
+    /// `cause`: what went wrong, as the page says it. The step shown until now was the lookup's last progress
+    /// (「搜了 3 次」), which must not stay under a failure.
+    func failed(_ id: String, stopped: Bool, cause: String? = nil) {
         guard var state = latest[id] ?? queue[id] else { return }
         state.state = stopped ? "stopped" : "failed"
+        state.step = stopped ? nil : cause
         send(id, state)
     }
 
@@ -153,7 +162,7 @@ import UIKit
         case .saving: return "快好了"
         case .done: return "已存进番外"
         case .interrupted: return "回到番外继续"
-        case .failed: return job.failure?.line(provider: "") ?? "没连上资料"
+        case .failed: return job.failureLine ?? "这次没查成"
         case .stopped: return "已停止"
         }
     }
@@ -201,14 +210,14 @@ import UIKit
                 SystemEntryLog.note("island: live activities off"); return nil
             }
             do {
-                return try Activity.request(attributes: attributes, content: .init(state: state, staleDate: nil), pushType: nil).id
+                return try Activity.request(attributes: attributes, content: .init(state: state, staleDate: DiscoveryIsland.stale(state)), pushType: nil).id
             } catch {
                 SystemEntryLog.note("island: refused " + SystemEntryLog.describe(error)); return nil
             }
         },
         update: { id, state in
             guard let activity = Activity<LookupActivityAttributes>.activities.first(where: { $0.id == id }) else { return }
-            await activity.update(.init(state: state, staleDate: nil))
+            await activity.update(.init(state: state, staleDate: DiscoveryIsland.stale(state)))
         },
         end: { id, state, after in
             guard let activity = Activity<LookupActivityAttributes>.activities.first(where: { $0.id == id }) else { return }

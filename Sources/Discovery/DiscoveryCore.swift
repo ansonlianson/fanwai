@@ -286,6 +286,14 @@ enum DiscoveryCore {
         // A newly accepted report can refresh its recording roles. Work identities
         // retain their existing primary spelling and add corroborated aliases.
         var result = a.layer == .recording ? b : a
+        // A work found before its singer was looked up takes the singer now (0.5.70 (96): 真夏の果実 had none), from a
+        // database's identity only: a model's guess must not decide which recording the work plays.
+        let database = ["musicbrainz.org", "bgm.tv", "vocadb.net", "touhoudb.com", "wikidata.org"]
+        if a.layer != .recording, let source = b.identitySource.flatMap(URL.init(string:))?.host?.lowercased(),
+           database.contains(where: { source == $0 || source.hasSuffix("." + $0) }) {
+            if result.performers.isEmpty { result.performers = b.performers }
+            if result.composer.isEmpty { result.composer = b.composer }
+        }
         result.aliases = Array(Set([a.canonicalTitle, b.canonicalTitle] + (a.aliases ?? []) + (b.aliases ?? []))).sorted()
         var pageURLs = Set<String>()
         result.pages = ((a.pages ?? []) + (b.pages ?? [])).filter { pageURLs.insert($0.url).inserted }

@@ -359,7 +359,7 @@ struct ResearchWriter: Sendable {
         - sources里没有这样的具体事件（只有曲目表、发行信息、商品页、剧情介绍），必须输出{"story":null}。宁缺毋滥。
         - 对读者说的一句话（开头的一句设问，或两段之间的一句过渡）可以标\"voice\":true，可以没有evidence，但不能带任何新事实：不出现数字，不出现前文没写过的人名、作品名或歌词，也不描述前文没写过的声音、唱法或编曲；最多一句。不要用对读者说的话收尾，不写「下次听到……」「你可以留意……」这类提示。新起一段的句子标\"paragraph\":true。
         \(StoryQuoteRules.promptRule)
-        - mentions列出正文里写到的所有人名、乐队或团体名、作品名，必须与正文中的写法一字不差，最多16个。
+        - mentions列出正文里写到的所有人名、乐队或团体名、作品名（地名、公司、厂牌、录音室、节目和奖项不算），必须与正文中的写法一字不差，最多16个。
         仅输出JSON：
         {"story":{"subject":"work|album|artist","subject_name":"讲的对象的名字","sentences":[{"text":"一句简体中文","evidence":[{"source_id":"S1","quote":"支持这句的原文短引"}],"paragraph":false},{"text":"另起一段：她说：“引号里写原话的中文译文。”","evidence":[{"source_id":"S2","quote":"支持这句的原文短引"}],"quote":{"original":"原话原文","speaker":"说话人"},"paragraph":true}],"mentions":["正文里出现的作品名或人名"]}} 或 {"story":null}
         材料JSON：
@@ -382,7 +382,7 @@ struct ResearchWriter: Sendable {
         \(StoryQuoteRules.promptRule)
         - 如果sources里只有曲目表、发行日期、榜单或单纯署名，没有具体幕后事件，必须输出{"story":null}。宁缺毋滥。
         仅输出JSON：
-        - mentions列出正文里写到的所有人名、乐队或团体名、作品名（不含当前这首歌本身），一个都不要漏，必须与正文中的写法一字不差，最多16个。
+        - mentions列出正文里写到的所有人名、乐队或团体名、作品名（不含当前这首歌本身；地名、公司、厂牌、录音室、节目和奖项不算），必须与正文中的写法一字不差，最多16个。
         {"story":{"subject":"recording|music_work|album|artist|work","sentences":[{"text":"一句简体中文","evidence":[{"source_id":"S1","quote":"支持这句的原文短引"}],"paragraph":false},{"text":"另起一段：她说：“引号里写原话的中文译文。”","evidence":[{"source_id":"S2","quote":"支持这句的原文短引"}],"quote":{"original":"原话原文","speaker":"说话人"},"paragraph":true}],"mentions":["正文里出现的作品名或人名"]}} 或 {"story":null}
         材料JSON：
         \(payload)

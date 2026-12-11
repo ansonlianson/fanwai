@@ -25,7 +25,7 @@ enum ShopUtilityRoute: String, Identifiable { case settings, lookupService, upda
     private var queued: ShopUtilityRoute?
     private var history: NoticeHistory
     private let defaults: UserDefaults
-    static let noticeID = "0.5.68-own-key-v1"   // 0.5.68: own DeepSeek / OpenAI key, settings regrouped
+    static let noticeID = "0.5.69-recognition"
 
     init() {
         defaults = UpdateNoticeLaunch.defaults

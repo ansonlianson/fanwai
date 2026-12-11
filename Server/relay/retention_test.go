@@ -1,6 +1,7 @@
 package main
 
 import (
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -76,5 +77,79 @@ func TestRetentionNamesWhatLostDevicesDidLast(t *testing.T) {
 	}
 	if !ages[1] || !ages[4] || !ages[5] || !ages[6] {
 		t.Fatalf("cohort ages %+v", r.Cohorts)
+	}
+}
+
+// 12-10: the series behind the retention charts — daily / weekly active, the N-day table and
+// the curve over new devices (the first data day holds devices from before the statistics).
+func TestRetentionSeriesAndCurve(t *testing.T) {
+	h := setup(t)
+	y, m, d := time.Now().Date()
+	noon := time.Date(y, m, d, 12, 0, 0, 0, time.Local)
+	at := func(days int) string { return noon.AddDate(0, 0, -days).UTC().Format(time.RFC3339) }
+	send := func(inst string, days ...int) {
+		t.Helper()
+		var events []map[string]any
+		for _, n := range days {
+			events = append(events, map[string]any{"name": "open", "at": at(n)})
+		}
+		batch := map[string]any{"schemaVersion": 1, "installationID": inst, "version": "0.5.70", "build": "97", "events": events}
+		if status, out, _ := h.post(h.api, "/v1/events", "", map[string]string{"Content-Type": "application/json"}, batch); status != 200 {
+			t.Fatalf("events: %d %v", status, out)
+		}
+	}
+	send("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", 6)    // first data day: from before the statistics
+	send("bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb", 5, 4) // back on day 1
+	send("cccccccc-cccc-4ccc-8ccc-cccccccccccc", 5, 0) // back on day 5
+	send("dddddddd-dddd-4ddd-8ddd-dddddddddddd", 1, 0) // back on day 1, today
+	r, err := h.relay.retention(noon)
+	if err != nil {
+		t.Fatal(err)
+	}
+	day := func(n int) string { return noon.AddDate(0, 0, -n).Format("2006-01-02") }
+	if r.DataSince != day(6) || len(r.Daily) != 7 || !r.Daily[0].Prestats || r.Daily[0].Active != 1 {
+		t.Fatalf("daily %+v since %s", r.Daily, r.DataSince)
+	}
+	if last := r.Daily[6]; last.Day != day(0) || last.Active != 2 || last.New != 0 || last.Weekly != 4 {
+		t.Fatalf("today %+v", last)
+	}
+	if one := r.Daily[5]; one.Active != 1 || one.New != 1 || one.Weekly != 4 {
+		t.Fatalf("yesterday %+v", one)
+	}
+	cohort := map[string]retentionCohort{}
+	for _, c := range r.Cohorts {
+		cohort[c.Day] = c
+	}
+	value := func(p *int) string {
+		if p == nil {
+			return "-"
+		}
+		return strconv.Itoa(*p)
+	}
+	row := func(c retentionCohort) string {
+		var parts []string
+		for _, p := range c.Retained {
+			parts = append(parts, value(p))
+		}
+		return strings.Join(parts, " ")
+	}
+	// Day N counts only once it is over: today's day 5 (C) and day 1 (D) are not in yet.
+	if c := cohort[day(5)]; c.Installs != 2 || c.Prestats || row(c) != "1 0 0 0 - - - - -" {
+		t.Fatalf("cohort day 5: %+v %s", c, row(c))
+	}
+	if c := cohort[day(1)]; row(c) != "- - - - - - - - -" {
+		t.Fatalf("cohort day 1: %s", row(c))
+	}
+	if !cohort[day(6)].Prestats {
+		t.Fatal("first data day not marked")
+	}
+	want := []retentionPoint{{0, 3, 3}, {1, 2, 1}, {2, 2, 0}, {3, 2, 0}, {4, 2, 0}}
+	if len(r.Curve) != len(want) {
+		t.Fatalf("curve %+v", r.Curve)
+	}
+	for i, p := range want {
+		if r.Curve[i] != p {
+			t.Fatalf("curve[%d] %+v want %+v", i, r.Curve[i], p)
+		}
 	}
 }

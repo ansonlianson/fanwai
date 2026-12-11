@@ -48,6 +48,8 @@ var usageEventNames = map[string]bool{
 	"open": true, "lookup_start": true, "lookup_done": true, "story_read": true, "work_open": true,
 	"map_open": true, "map_walk": true, "share": true, "star": true, "listen_elsewhere": true,
 	"feedback": true, "update_seen": true,
+	// 0.5.69 (91): how a 听歌识曲 attempt ended — result, error code, audio route, entry. No song.
+	"recognize": true,
 }
 var usageInstallation = regexp.MustCompile(`^[0-9a-fA-F-]{16,64}$`)
 var usageMu sync.Mutex
@@ -83,17 +85,27 @@ func validUsage(s *UsageSubmission, now time.Time) error {
 	if utf8.RuneCountInString(s.Version) > 20 || utf8.RuneCountInString(s.Build) > 12 {
 		return errors.New("version")
 	}
+	// An event this relay does not take (a name from a newer build, a date out of range, an oversize value) is left
+	// out; the rest of the batch is kept. Refusing the whole batch lost up to 59 good events with it, and the app
+	// drops a refused batch.
+	kept := s.Events[:0]
 	for i := range s.Events {
-		e := &s.Events[i]
+		e := s.Events[i]
 		if !usageEventNames[e.Name] || e.At.Before(now.Add(-30*24*time.Hour)) || e.At.After(now.Add(24*time.Hour)) || len(e.Props) > 8 || len(e.ID) > 40 {
-			return errors.New("event")
+			continue
 		}
+		ok := true
 		for k, v := range e.Props {
 			if utf8.RuneCountInString(k) > 24 || utf8.RuneCountInString(v) > 40 {
-				return errors.New("prop")
+				ok = false
+				break
 			}
 		}
+		if ok {
+			kept = append(kept, e)
+		}
 	}
+	s.Events = kept
 	return nil
 }
 
@@ -111,6 +123,10 @@ func (r *Relay) receiveEvents(w http.ResponseWriter, q *http.Request) {
 	now := time.Now()
 	if err := validUsage(&s, now); err != nil {
 		fail(w, 400, "input", "格式不对")
+		return
+	}
+	if len(s.Events) == 0 {
+		writeJSON(w, 200, map[string]any{"received": 0})
 		return
 	}
 	inst := hashToken("usage|" + strings.ToLower(s.InstallationID))[:24]
@@ -162,6 +178,10 @@ func (r *Relay) appendUsage(inst string, s UsageSubmission, now time.Time) error
 	return nil
 }
 
+// The days after the first one that the retention table shows (classic N-day retention:
+// the device was used on exactly that day).
+var retentionDays = []int{1, 2, 3, 4, 5, 6, 7, 14, 30}
+
 type retentionCohort struct {
 	Day      string `json:"day"`
 	Installs int    `json:"installs"`
@@ -169,6 +189,30 @@ type retentionCohort struct {
 	D7       int    `json:"d7"`
 	Back7    int    `json:"back7"`
 	Age      int    `json:"age"` // whole days since that day: under 1 the next day is still to come, under 7 the week
+	// Devices used on day N after their first day, in the order of retentionDays; null until
+	// day N is over (today does not count yet: they may still come back later today).
+	Retained []*int `json:"retained"`
+	// First seen on the first day the server has events for: devices installed before the
+	// statistics began look new that day, so this group is not a cohort of new installs.
+	Prestats bool `json:"prestats,omitempty"`
+}
+
+// One day of activity: devices used that day, how many of them were new, and devices used in
+// the 7 days ending that day (weekly active).
+type retentionDaily struct {
+	Day      string `json:"day"`
+	Active   int    `json:"active"`
+	New      int    `json:"new"`
+	Weekly   int    `json:"weekly"`
+	Prestats bool   `json:"prestats,omitempty"`
+}
+
+// The retention curve: of the new devices whose day N is over, how many were used on day N.
+// Day 0 is every device first seen before today.
+type retentionPoint struct {
+	Day      int `json:"day"`
+	Eligible int `json:"eligible"`
+	Retained int `json:"retained"`
 }
 type retentionLast struct {
 	Inst       string   `json:"inst"`
@@ -194,6 +238,10 @@ type retentionReport struct {
 	Churned      []retentionLast   `json:"churned"`
 	ChurnedTotal int               `json:"churnedTotal"`
 	ChurnedEnded map[string]int    `json:"churnedEnded"` // lastLookup -> installations, over all that went quiet
+	Daily        []retentionDaily  `json:"daily"`
+	Curve        []retentionPoint  `json:"curve"`
+	RetainedDays []int             `json:"retainedDays"`
+	DataSince    string            `json:"dataSince"`
 	Generated    time.Time         `json:"generated"`
 }
 
@@ -327,11 +375,15 @@ func (r *Relay) retention(now time.Time) (retentionReport, error) {
 	}
 	installs := map[string]*install{}
 	outcomes, entries := map[string]int{}, map[string]int{}
+	dataSince := ""
 	for i := 59; i >= 0; i-- {
 		day := now.AddDate(0, 0, -i).Format("2006-01-02")
 		f, err := os.Open(filepath.Join(r.usageDir(), day+".jsonl"))
 		if err != nil {
 			continue
+		}
+		if dataSince == "" {
+			dataSince = day
 		}
 		scanner := bufio.NewScanner(f)
 		scanner.Buffer(make([]byte, 64*1024), 64*1024)
@@ -384,7 +436,8 @@ func (r *Relay) retention(now time.Time) (retentionReport, error) {
 		}
 		_ = f.Close()
 	}
-	report := retentionReport{Installs: len(installs), Outcomes: outcomes, Entries: entries, Generated: now, ChurnedEnded: map[string]int{}}
+	report := retentionReport{Installs: len(installs), Outcomes: outcomes, Entries: entries, Generated: now, ChurnedEnded: map[string]int{},
+		RetainedDays: retentionDays, DataSince: dataSince}
 	todayDate, _ := time.Parse("2006-01-02", now.Format("2006-01-02"))
 	week := now.AddDate(0, 0, -6).Format("2006-01-02")
 	cohorts := map[string]*retentionCohort{}
@@ -403,6 +456,20 @@ func (r *Relay) retention(now time.Time) (retentionReport, error) {
 		c.Installs++
 		if day, err := time.Parse("2006-01-02", p.first); err == nil {
 			c.Age = int(todayDate.Sub(day).Hours() / 24)
+		}
+		c.Prestats = p.first == dataSince
+		if c.Retained == nil {
+			c.Retained = make([]*int, len(retentionDays))
+			for i, n := range retentionDays {
+				if c.Age > n {
+					c.Retained[i] = new(int)
+				}
+			}
+		}
+		for i, n := range retentionDays {
+			if c.Retained[i] != nil && p.days[first.AddDate(0, 0, n).Format("2006-01-02")] {
+				*c.Retained[i]++
+			}
 		}
 		if p.names["lookup_done"] > 0 {
 			report.LookedUp++
@@ -466,9 +533,14 @@ func (r *Relay) retention(now time.Time) (retentionReport, error) {
 	for _, c := range cohorts {
 		report.Cohorts = append(report.Cohorts, *c)
 	}
+	devices := make([]activeDays, 0, len(installs))
+	for _, p := range installs {
+		devices = append(devices, activeDays{first: p.first, days: p.days})
+	}
+	report.Daily, report.Curve = retentionSeries(devices, dataSince, now)
 	sort.Slice(report.Cohorts, func(i, j int) bool { return report.Cohorts[i].Day > report.Cohorts[j].Day })
-	if len(report.Cohorts) > 30 {
-		report.Cohorts = report.Cohorts[:30]
+	if len(report.Cohorts) > 60 { // one group per day in the 60-day window, so day 30 can show
+		report.Cohorts = report.Cohorts[:60]
 	}
 	// Problems first (出错, 没等到结果, 没查过), then the most recent.
 	rank := map[string]int{"failed": 0, "waiting": 1, "none": 2, "empty": 3, "cards": 4, "unknown": 5, "story": 6}
@@ -489,6 +561,69 @@ func (r *Relay) retention(now time.Time) (retentionReport, error) {
 		report.Funnel = append(report.Funnel, map[string]any{"step": name, "installs": counts[i]})
 	}
 	return report, nil
+}
+
+// The first day and the set of active days of each device, for the series below.
+type activeDays struct {
+	first string
+	days  map[string]bool
+}
+
+// Daily active / new / weekly active from the first day with data to today, and the retention
+// curve over new devices (the group first seen on the first data day is left out of the curve:
+// it holds devices installed before the statistics began).
+func retentionSeries(devices []activeDays, dataSince string, now time.Time) ([]retentionDaily, []retentionPoint) {
+	if dataSince == "" {
+		return []retentionDaily{}, []retentionPoint{}
+	}
+	start, err := time.ParseInLocation("2006-01-02", dataSince, time.Local)
+	if err != nil {
+		return []retentionDaily{}, []retentionPoint{}
+	}
+	today := now.Format("2006-01-02")
+	var daily []retentionDaily
+	for d := start; d.Format("2006-01-02") <= today; d = d.AddDate(0, 0, 1) {
+		key := d.Format("2006-01-02")
+		row := retentionDaily{Day: key, Prestats: key == dataSince}
+		for _, p := range devices {
+			if p.days[key] {
+				row.Active++
+				if p.first == key {
+					row.New++
+				}
+			}
+			for back := 0; back < 7; back++ {
+				if p.days[d.AddDate(0, 0, -back).Format("2006-01-02")] {
+					row.Weekly++
+					break
+				}
+			}
+		}
+		daily = append(daily, row)
+	}
+	todayDate, _ := time.ParseInLocation("2006-01-02", today, time.Local)
+	curve := []retentionPoint{}
+	for n := 0; n <= 30; n++ {
+		point := retentionPoint{Day: n}
+		for _, p := range devices {
+			if p.first == dataSince {
+				continue
+			}
+			first, err := time.ParseInLocation("2006-01-02", p.first, time.Local)
+			if err != nil || int(todayDate.Sub(first).Hours()/24+0.5) <= n {
+				continue // day N is today or later: not over yet
+			}
+			point.Eligible++
+			if p.days[first.AddDate(0, 0, n).Format("2006-01-02")] {
+				point.Retained++
+			}
+		}
+		if point.Eligible == 0 {
+			break
+		}
+		curve = append(curve, point)
+	}
+	return daily, curve
 }
 
 func (r *Relay) manageRetention(w http.ResponseWriter) {

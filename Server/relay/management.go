@@ -125,6 +125,10 @@ func (r *Relay) management() http.Handler {
 			return
 		}
 		action := strings.TrimPrefix(q.URL.Path, "/manage/api/")
+		if action == "tf-people" || action == "tf-note" || action == "tf-feedback" || action == "tf-crash" {
+			r.manageTFReports(w, q, action)
+			return
+		}
 		if action == "star-list" || action == "star-detail" || action == "star-update" {
 			r.manageStars(w, q, action)
 			return
@@ -137,7 +141,7 @@ func (r *Relay) management() http.Handler {
 			r.manageFeedback(w, q, action)
 			return
 		}
-		if action != "config" && action != "installations" && action != "installation-update" && action != "budget" && action != "waitlist" && action != "waitlist-update" {
+		if action != "config" && action != "installations" && action != "installation-update" && action != "budget" && action != "waitlist" && action != "waitlist-update" && action != "waitlist-invite" && action != "waitlist-sync" && action != "waitlist-reinvite" {
 			fail(w, 404, "not_found", "没有这个操作")
 			return
 		}
@@ -149,6 +153,7 @@ func (r *Relay) management() http.Handler {
 		}
 		allowed := map[string]map[string]bool{
 			"installations": {}, "budget": {}, "waitlist": {},
+			"waitlist-invite": {"ids": true}, "waitlist-sync": {"ids": true}, "waitlist-reinvite": {"ids": true},
 			"installation-update": {"id": true, "note": true, "testing": true, "review": true, "disabled": true, "exempt": true},
 			"waitlist-update":     {"id": true, "status": true},
 			"config":              {"enabled": true, "dailyCostCNY": true, "testflightURL": true},
@@ -168,6 +173,9 @@ func (r *Relay) management() http.Handler {
 		switch action {
 		case "installation-update":
 			invalid = str("id") == "" || len(str("note")) > 240 || len(body) < 2
+		case "waitlist-invite", "waitlist-sync", "waitlist-reinvite":
+			var ids []string
+			invalid = json.Unmarshal(body["ids"], &ids) != nil || len(ids) == 0 || len(ids) > 100
 		case "waitlist-update":
 			invalid = str("id") == "" || (str("status") != "approved" && str("status") != "declined" && str("status") != "pending")
 		case "config":

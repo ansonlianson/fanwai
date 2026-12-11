@@ -225,7 +225,9 @@ import XCTest
         defer { try? FileManager.default.removeItem(at: folder) }
         let root = "backoff-" + UUID().uuidString, subject = LeadSubject(id: id(root).rawValue, kind: .song, title: root, creator: "Artist", album: "Single")
         let diagnostics = DiscoveryDiagnostics(directory: folder)
-        var last = DiscoveryDiagnostics.Entry(date: Date(), processor: DiscoveryCore.processorVersion, phase: "provider", outcome: "http-503", seconds: 20, reusedEvidence: false, facts: 0, hasStory: false)
+        // An answer that came back and could not be used (it was paid for): the next visit does not ask again by itself.
+        // (This used "http-503", which has been let through since 0.5.5x as an old relay's budget refusal.)
+        var last = DiscoveryDiagnostics.Entry(date: Date(), processor: DiscoveryCore.processorVersion, phase: "provider", outcome: "format", seconds: 20, reusedEvidence: false, facts: 0, hasStory: false)
         last.consecutiveFailures = 1; last.namespace = "gpt-" + InternalStoryModel.model; diagnostics.write(last, subject: subject)
         actor Counter { var value = 0; func increment() { value += 1 } }
         let counter = Counter(), raw = storyRaw(), catalog = CatalogStore(cacheURL: nil)
@@ -237,6 +239,55 @@ import XCTest
         await research.load(subject, library: library, force: true)
         let explicit = await counter.value; XCTAssertEqual(explicit, 1)
         XCTAssertEqual(research.state(subject.id), .ready)
+    }
+    /// 0.5.70: a try that never reached an answer holds the next automatic one back for a minute and a half, however
+    /// many there were; one that was answered and unusable still stops automatic tries.
+    func testTriesThatNeverReachedAnAnswerOnlyPauseAutomaticLookupsBriefly() {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let diagnostics = DiscoveryDiagnostics(directory: folder)
+        func entry(_ outcome: String, failures: Int, ago: TimeInterval) -> LeadSubject {
+            let subject = LeadSubject(id: id(outcome + String(failures) + String(Int(ago))).rawValue, kind: .song, title: outcome, creator: "Artist", album: "")
+            var last = DiscoveryDiagnostics.Entry(date: Date().addingTimeInterval(-ago), processor: DiscoveryCore.processorVersion, phase: "provider",
+                                                  outcome: outcome, seconds: 3, reusedEvidence: false, facts: 0, hasStory: false)
+            last.consecutiveFailures = failures; diagnostics.write(last, subject: subject)
+            return subject
+        }
+        for outcome in ["network--1009", "timeout", "http-502", "http-429", "model-connection"] {
+            XCTAssertTrue(diagnostics.suppressesAutomaticQuery(entry(outcome, failures: 1, ago: 10)), outcome + " just now")
+            XCTAssertFalse(diagnostics.suppressesAutomaticQuery(entry(outcome, failures: 4, ago: 120)), outcome + " two minutes ago, four in a row")
+            // Five in a row is no passing fault: half an hour between automatic tries.
+            XCTAssertTrue(diagnostics.suppressesAutomaticQuery(entry(outcome, failures: 5, ago: 120)), outcome + " two minutes ago, five in a row")
+            XCTAssertFalse(diagnostics.suppressesAutomaticQuery(entry(outcome, failures: 5, ago: 1900)), outcome + " half an hour ago, five in a row")
+        }
+        XCTAssertTrue(diagnostics.suppressesAutomaticQuery(entry("format", failures: 2, ago: 86_400)), "an unusable answer, twice")
+        XCTAssertTrue(diagnostics.suppressesAutomaticQuery(entry("format", failures: 1, ago: 600)))
+        XCTAssertFalse(diagnostics.suppressesAutomaticQuery(entry("format", failures: 1, ago: 3600)))
+    }
+    /// 0.5.70: saved answers are found through an index of the folder, not by decoding every file in it; a file that
+    /// arrives from outside this cache (a restore) is still seen.
+    func testSavedAnswersAreFoundThroughTheFolderIndexAndNewFilesAreSeen() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let cache = DiscoveryEvidenceCache(directory: folder)
+        let song = LeadSubject(id: "apple:song:70001", kind: .song, title: "Song", creator: "Artist", album: "Album")
+        let other = LeadSubject(id: "apple:song:70002", kind: .song, title: "Other", creator: "Artist", album: "Album")
+        XCTAssertNil(cache.read(song, namespace: "n"))
+        cache.save(storyRaw(), subject: song, namespace: "n", seconds: 1)
+        cache.save(storyRaw(), subject: other, namespace: "n", seconds: 1)
+        XCTAssertEqual(cache.read(song, namespace: "n")?.subject.id, song.id)
+        XCTAssertEqual(cache.answers(song, namespace: "n").map(\.subject.id), [song.id])
+        XCTAssertEqual(cache.recovery(other, namespace: "n")?.subject.id, other.id)
+        // The same song under the name the store shows in another language: found by its ID, in a file with another name.
+        let renamed = LeadSubject(id: song.id, kind: .song, title: "歌", creator: "歌手", album: "专辑")
+        XCTAssertEqual(cache.read(renamed, namespace: "n")?.subject.title, "Song")
+        // A file put in the folder by something else (a restore) is seen without a restart.
+        let third = LeadSubject(id: "apple:song:70003", kind: .song, title: "Third", creator: "Artist", album: "")
+        let entry = try XCTUnwrap(cache.read(song, namespace: "n"))
+        let moved = DiscoveryEvidenceCache.Entry(subject: third, namespace: "n", visibleText: entry.visibleText, observedURLs: [], usage: nil, researchSeconds: 1, fetchedAt: Date())
+        Thread.sleep(forTimeInterval: 1.1)   // the folder's date has one-second steps on some volumes
+        try JSONEncoder().encode(moved).write(to: folder.appendingPathComponent("restored.json"))
+        XCTAssertEqual(cache.read(third, namespace: "n")?.subject.id, third.id)
     }
     func testAliasResolutionKeepsMapPositionCameraAndSingleVisibleIdentity() {
         let root = id("root").rawValue, provisional = id("provisional").rawValue, target = id("catalog").rawValue

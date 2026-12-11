@@ -21,6 +21,8 @@ struct SongTitlePresentation: Equatable {
         let raw = original.trimmingCharacters(in: .whitespacesAndNewlines)
         guard isSong else { title = raw; version = nil; return }
         if let split = RecordingVersion.split(raw) { title = split.title; version = split.version; return }
+        // 「非線形ジェニアック syphonic ver.」「brave heart -tri.Version-」: the version goes beside the singer (0.5.70 (99)).
+        if let named = RecordingVersion.namedVersion(raw) { title = named.title; version = named.version; return }
         var split: (String, String)?
         if let last = raw.last, [")", "）"].contains(last) {
             let opening: Character = last == ")" ? "(" : "（"

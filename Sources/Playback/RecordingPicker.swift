@@ -190,8 +190,27 @@ struct PageDestinationButton: View {
         .sheet(item: $browser) { StorySourceBrowser(url: $0.url).ignoresSafeArea() }
     }
     private var button: some View {
-        Button { openURL(link.url) { if !$0 { showFailure = true } } } label: {
+        Button {
+            link.open(with: openURL) { showFailure = true }
+        } label: {
             Label(link.search ? "在\(link.title)搜索" : link.title, systemImage: link.symbol).lineLimit(1)
         }.buttonStyle(.plain).accessibilityIdentifier("lookup-" + link.title)
+    }
+}
+
+extension PageLink {
+    /// Every place that opens a page link opens it this way: the app first when the link has one (豆瓣's mobile site
+    /// throws ads over its search results, anson 12-10), the page on the web when the app is not there.
+    @MainActor func open(with openURL: OpenURLAction, failed: @escaping @MainActor () -> Void = {}) {
+        let web = url
+        guard let app else { openURL(web) { if !$0 { failed() } }; return }
+        openURL(app) { taken in if !taken { openURL(web) { if !$0 { failed() } } } }
+    }
+}
+
+extension OpenURLAction {
+    /// Any address a work's action opens: a Douban one goes to the Douban app first, under this name (0.5.70 (99)).
+    @MainActor func appFirst(_ url: URL, name: String, failed: @escaping @MainActor () -> Void = {}) {
+        PageLink(title: "", url: url, search: false, app: WorkDestinations.doubanAppIfDouban(url, name: name)).open(with: self, failed: failed)
     }
 }

@@ -153,10 +153,10 @@ import XCTest
     /// count covers both lookups and no second 深挖 is offered.
     func testNothingFoundCountsThePagesReadAndAFinishedDeepDiveIsNotOfferedAgain() async throws {
         let song = SeedGraph.Entity(id: "local:quiet", kind: .song, title: "夜の窓辺", subtitle: "", artworkAsset: nil, fallbackGlyph: nil, hook: "", actions: [])
-        XCTAssertEqual(NothingFound.sentence(song, rejected: false), "还没有人写过这首歌的来历。")
-        XCTAssertEqual(NothingFound.sentence(SeedGraph.Entity(id: "local:a", kind: .album, title: "窓", subtitle: "", artworkAsset: nil, fallbackGlyph: nil, hook: "", actions: []), rejected: false), "还没有人写过这张专辑的来历。")
-        XCTAssertEqual(NothingFound.sentence(SeedGraph.Entity(id: "local:p", kind: .person, title: "春野", subtitle: "", artworkAsset: nil, fallbackGlyph: nil, hook: "", actions: []), rejected: false), "还没有人写过春野的幕后。")
-        XCTAssertEqual(NothingFound.sentence(song, rejected: true), "找到的说法都对不上出处。")
+        XCTAssertEqual(NothingFound.sentence(song, rejected: false), "还没有人写过这首歌的故事。")
+        XCTAssertEqual(NothingFound.sentence(SeedGraph.Entity(id: "local:a", kind: .album, title: "窓", subtitle: "", artworkAsset: nil, fallbackGlyph: nil, hook: "", actions: []), rejected: false), "还没有人写过这张专辑的故事。")
+        XCTAssertEqual(NothingFound.sentence(SeedGraph.Entity(id: "local:p", kind: .person, title: "春野", subtitle: "", artworkAsset: nil, fallbackGlyph: nil, hook: "", actions: []), rejected: false), "还没有人写过春野的故事。")
+        XCTAssertEqual(NothingFound.sentence(song, rejected: true), "没找到有出处的故事。")
 
         actor Rounds { var n = 0; func next() -> Int { n += 1; return n } }
         let rounds = Rounds()

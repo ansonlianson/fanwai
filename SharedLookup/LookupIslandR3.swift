@@ -23,7 +23,8 @@ extension LookupActivityAttributes.ContentState {
     var stepLine: String {
         if isDone { return "已存进番外" }
         if isPaused { return "回到番外继续" }
-        if state == "failed" { return "没连上资料" }
+        // The app sends the cause with the failure (余额不足, 额度已用完 …; DiscoveryIsland.failed); without one, the general line.
+        if state == "failed" { return step?.isEmpty == false ? step! : "这次没查成" }
         if state == "stopped" { return "已停止" }
         return step ?? ["在找资料", "核对名字", "快好了", "已存进番外"][min(max(phase, 0), 3)]
     }

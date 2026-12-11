@@ -14,29 +14,21 @@ struct WhatsNewSheet: View {
         var image: String? = nil
         var id: String { title }
     }
-    /// The build the external TestFlight group had before 0.5.68: 0.5.65 (86), sent to the external group on 12-04
-    /// (0.5.66 and 0.5.67 stayed internal and added nothing to this sheet).
-    static let externalBaseline = "0.5.65"
+    /// The build the external TestFlight group has before this one: 0.5.68 (89), sent to 「外部测试」 on 12-08 (0.5.69 and
+    /// 0.5.70 builds 90–98 stayed internal). Rewritten for 0.5.70 (99), anson 12-10: 「本次更新也要根据外部人员的版本差去写，
+    /// 写的要求和上次说的一样」 — a few main changes since that build, a picture where one helps.
+    static let externalBaseline = "0.5.68"
     static let changes: [Change] = [
-        .init(since: "0.5.68", icon: "key", title: "查歌服务",
-              detail: "可以用自己的 DeepSeek 或 OpenAI 密钥查歌，在「设置 › 查歌服务」里选。",
-              image: "service.jpg"),
-        .init(since: "0.5.68", icon: "gearshape", title: "设置",
-              detail: "设置按查歌、播放、隐私、关于重新排了。",
-              image: "settings.jpg"),
-        .init(since: "0.5.65", icon: "rectangle.3.group", title: "唱片墙",
-              detail: "收藏和搜索合成了一面墙。架子上是正在放和最近放过的唱片，往左滑一张张往回翻；下面挂着你收藏的歌。墙顶往下拉就能搜。",
-              image: "wall.jpg"),
-        .init(since: "0.5.65", icon: "hand.draw", title: "左右滑动切换",
-              detail: "在此刻往左滑到唱片墙，在唱片墙往右滑回此刻，画面跟着手指走。点底部的此刻和唱片墙也一样。"),
-        .init(since: "0.5.65", icon: "arrow.turn.down.right", title: "线索",
-              detail: "原来的关系图。点正在放的唱片封套打开：一页是一件作品和它连着的作品，点一行往下走，右滑回上一页，下拉收起。走出来的一条路可以做成卡片分享。",
-              image: "clue.jpg"),
-        .init(since: "0.5.65", icon: "text.alignleft", title: "故事更好读",
-              detail: "第一段先讲最出人意料的那件事。外文原话都有中文，带金色点线的点一下能看原文。可以跨段选中，复制或分享。",
-              image: "story.jpg"),
-        .init(since: "0.5.65", icon: "bolt", title: "查歌更稳",
-              detail: "查的时候离开番外、断了网，回来会接着查完；不开梯子也快一些。每人每天的查歌用量有上限，到了会提示，可以直接联系作者。"),
+        .init(since: "0.5.69", icon: "shazam.logo", title: "可以听歌识曲了",
+              detail: "在右上角、控制中心或操作按钮点一下，识别外放或身边正在放的歌，认出来就查它的故事。耳机里放的歌识别不了，可以在音乐 App 里复制链接，回来粘贴。",
+              image: "recognition.jpg"),
+        .init(since: "0.5.70", icon: "rectangle.portrait.on.rectangle.portrait", title: "作品页和此刻一样",
+              detail: "从唱片箱点进去的电影、剧集、游戏和书，立在同一个架子上，字和此刻一样大。豆瓣和维基百科在标题旁边，装了豆瓣会直接打开豆瓣 App。",
+              image: "work.jpg"),
+        .init(since: "0.5.70", icon: "person.text.rectangle", title: "故事里的名字能点开",
+              detail: "划了线的人名和作品，点一下能看到故事里怎么说它、它是谁，再去音乐人页、维基百科或豆瓣。"),
+        .init(since: "0.5.70", icon: "textformat.size", title: "字号跟着系统",
+              detail: "在系统设置里把文字调大或调小，故事页的字跟着变。"),
     ]
     static var shown: [Change] { changes.filter { compare($0.since, externalBaseline) > 0 } }
     static func compare(_ a: String, _ b: String) -> Int {
@@ -97,20 +89,30 @@ struct WhatsNewSheet: View {
         }
         .foregroundStyle(FanwaiPalette.ink).tint(FanwaiPalette.ink).preferredColorScheme(.dark)
         .presentationDetents([.fraction(0.79), .large]).presentationDragIndicator(.visible)
+        // The decoded pictures are kept only while the sheet is up (about 12 MB).
+        .onDisappear { Self.pictures.removeAll() }
     }
     private var rule: some View { Rectangle().fill(FanwaiPalette.hairline).frame(height: 0.5) }
+    /// Read and decoded once (TF 12-05 「卡顿」 on this sheet): every pass of `body` used to read each picture from disk
+    /// again, and the first frame that drew it decoded it on the main thread while the sheet was rising.
+    private static var pictures: [String: UIImage] = [:]
+    private static func picture(_ name: String) -> UIImage? {
+        if let ready = pictures[name] { return ready }
+        guard let url = Bundle.main.url(forResource: name, withExtension: nil, subdirectory: "ShopPlates/whatsnew"),
+              let raw = UIImage(contentsOfFile: url.path) else { return nil }
+        let ready = raw.preparingForDisplay() ?? raw
+        pictures[name] = ready
+        return ready
+    }
     private func change(_ item: Change) -> some View {
         VStack(alignment: .leading, spacing: 14) {
-            if let name = item.image {
-                if let url = Bundle.main.url(forResource: name, withExtension: nil, subdirectory: "ShopPlates/whatsnew"),
-                   let picture = UIImage(contentsOfFile: url.path) {
+            if let name = item.image, let picture = Self.picture(name) {
                 Image(uiImage: picture)
                     .resizable().scaledToFit()
                     .frame(maxWidth: .infinity)
                     .clipShape(.rect(cornerRadius: 12))
                     .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(.white.opacity(0.08), lineWidth: 0.5))
                     .accessibilityHidden(true)
-                }
             }
             HStack(alignment: .top, spacing: 13) {
                 Image(systemName: item.icon).font(.system(size: 21, weight: .medium))

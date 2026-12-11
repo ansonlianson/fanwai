@@ -12,6 +12,7 @@ import (
 	"sync"
 	"testing"
 	"time"
+	"unicode/utf8"
 )
 
 func feedbackFixture() FeedbackSubmission {
@@ -147,9 +148,19 @@ func TestFeedbackSanitizesOnlyAllowedSnapshotFields(t *testing.T) {
 	if status, _ := feedbackPost(h, extra); status != 400 {
 		t.Fatal("unknown credential field allowed")
 	}
-	in.Note = strings.Repeat("字", 501)
-	if status, _ := feedbackPost(h, in); status != 400 {
-		t.Fatal("long note")
+	// A note over the limit is cut to it, never refused: a refused report stays at the head of the app's queue.
+	long := in
+	long.ID = "33333333-3333-4333-8333-333333333333"
+	long.Note = strings.Repeat("字", 480) + strings.Repeat("👨‍👩‍👧", 10)
+	if status, _ := feedbackPost(h, long); status != 200 {
+		t.Fatal("long note refused", status)
+	}
+	for _, c := range newFeedbackStore(h.relay.dataDir).cases {
+		for _, r := range c.Reports {
+			if utf8.RuneCountInString(r.Note) > 500 {
+				t.Fatal("long note kept whole")
+			}
+		}
 	}
 	in.Note = ""
 	in.Reasons = []string{"invented"}
@@ -321,8 +332,16 @@ func TestUsageEventsAndRetention(t *testing.T) {
 	if post("bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb", now, "open") != 200 {
 		t.Fatal("other install rejected")
 	}
-	if post("bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb", now, "song_title_leak") != 400 {
-		t.Fatal("unknown event accepted")
+	// An event name this relay does not take is left out, and the batch it came in is still answered 200: the
+	// app drops a refused batch, good events included.
+	if post("bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb", now, "song_title_leak") != 200 {
+		t.Fatal("a batch with an unknown event was refused")
+	}
+	stored, _ := filepath.Glob(filepath.Join(h.relay.usageDir(), "*.jsonl"))
+	for _, file := range stored {
+		if day, _ := os.ReadFile(file); bytes.Contains(day, []byte("song_title_leak")) {
+			t.Fatal("unknown event stored")
+		}
 	}
 	report, err := h.relay.retention(now)
 	if err != nil || report.Installs != 2 {

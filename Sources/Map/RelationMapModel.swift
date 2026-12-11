@@ -404,6 +404,20 @@ struct RelationMapModel: Codable, Equatable {
             defaults.set(Date(), forKey: dateKeyPrefix + state.root)
         }
     }
+    /// Stores `state` without encoding it on the main thread (0.5.70): for a page that only notes where the reader is.
+    func saveDetached(_ state: RelationMapModel) {
+        pendingSaveTasks[state.root]?.cancel()
+        pendingSaveTasks[state.root] = nil
+        if let cached = lastSaved[state.root], cached == state { return }
+        lastSaved[state.root] = state
+        let key = trailKeyPrefix + state.root, dateKey = dateKeyPrefix + state.root
+        nonisolated(unsafe) let store = defaults
+        Self.encodeQueue.async {
+            guard let data = try? JSONEncoder().encode(state) else { return }
+            store.set(data, forKey: key)
+            store.set(Date(), forKey: dateKey)
+        }
+    }
     /// Debounced background encode for live map interactions; avoids main-thread JSON churn during pan/zoom/tap.
     func scheduleSave(_ state: RelationMapModel) {
         if lastSaved[state.root] == state { return }

@@ -155,9 +155,11 @@ type charge struct {
 type run struct{ chat, search, fetch int }
 
 type Relay struct {
+	reports  tfReports
 	feedback *feedbackStore
 	stars    *starStore
 	waitlist *waitlistStore
+	asc      *ascClient
 	cfg      *configFile
 	dataDir  string
 	key      string
@@ -192,10 +194,14 @@ func hashToken(t string) string { s := sha256.Sum256([]byte(t)); return hex.Enco
 
 func (r *Relay) load() {
 	r.state = State{Passes: map[string]*Pass{}, Days: map[string]*Day{}}
-	if data, err := os.ReadFile(filepath.Join(r.dataDir, "state.json")); err == nil {
+	data, err := os.ReadFile(filepath.Join(r.dataDir, "state.json"))
+	if err == nil {
 		if err := json.Unmarshal(data, &r.state); err != nil {
 			log.Fatalf("state.json is unreadable (%v); refusing to start over it", err)
 		}
+	} else if !os.IsNotExist(err) {
+		// There, but not readable (wrong owner after a restore): starting empty would write an empty state over it.
+		log.Fatalf("state.json cannot be read (%v); refusing to start without it", err)
 	}
 	if r.state.Passes == nil {
 		r.state.Passes = map[string]*Pass{}
@@ -218,6 +224,22 @@ func (r *Relay) load() {
 	r.recoverReservations()
 }
 
+// writeSynced writes and flushes to the disk before returning, so the rename that follows never installs a file
+// whose bytes were still only in memory when the machine stopped.
+func writeSynced(path string, data []byte, mode os.FileMode) error {
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, mode)
+	if err != nil {
+		return err
+	}
+	if _, err = f.Write(data); err == nil {
+		err = f.Sync()
+	}
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	return err
+}
+
 func (r *Relay) save() error {
 	r.saveMu.Lock()
 	defer r.saveMu.Unlock()
@@ -230,7 +252,7 @@ func (r *Relay) save() error {
 	r.dirty = false
 	r.mu.Unlock()
 	tmp := filepath.Join(r.dataDir, "state.json.tmp")
-	if err := os.WriteFile(tmp, data, 0o600); err != nil {
+	if err := writeSynced(tmp, data, 0o600); err != nil {
 		log.Printf("state: %v", err)
 		r.mu.Lock()
 		r.dirty = true
@@ -640,6 +662,16 @@ func (r *Relay) proxy(kind, upstreamPath string, timeout time.Duration) http.Han
 			fail(w, 405, "bad_request", "只接受 POST")
 			return
 		}
+		// Who is asking comes before what they sent: a request without a valid pass is answered from its headers,
+		// and its body (up to 600 KB, parsed into a tree several times that size) is never read. Twenty such
+		// requests at once were enough to run the process out of its 200 MB.
+		r.mu.Lock()
+		_, refused := r.authorize(q, cfg)
+		r.mu.Unlock()
+		if refused != nil {
+			refused.write(w)
+			return
+		}
 		raw, err := io.ReadAll(io.LimitReader(q.Body, 600_000))
 		if err != nil || len(raw) >= 600_000 {
 			fail(w, 413, "bad_request", "请求太大")
@@ -650,11 +682,6 @@ func (r *Relay) proxy(kind, upstreamPath string, timeout time.Duration) http.Han
 			fail(w, 400, "bad_request", "请求格式不对")
 			return
 		}
-		a := r.admit(w, q, kind, cfg)
-		if a == nil {
-			return
-		}
-		started := time.Now()
 		cacheKey := ""
 		switch kind {
 		case "chat":
@@ -697,6 +724,13 @@ func (r *Relay) proxy(kind, upstreamPath string, timeout time.Duration) http.Han
 			body = map[string]any{"url": target}
 			cacheKey = target
 		}
+		// Admitted only once the request is known to be well formed: a refused request used to leave a charge
+		// record behind for a day, one per song key it named.
+		a := r.admit(w, q, kind, cfg)
+		if a == nil {
+			return
+		}
+		started := time.Now()
 		if cacheKey != "" {
 			if data := r.cacheRead(kind, cacheKey, cfg.CacheDays); data != nil {
 				left := r.settle(a, kind, 0, true)
@@ -913,6 +947,7 @@ func newRelay(configPath, dataDir, key, upstream string) *Relay {
 	r.feedback = newFeedbackStore(dataDir)
 	r.stars = newStarStore(dataDir)
 	r.waitlist = newWaitlistStore(dataDir)
+	r.asc = newASCClient()
 	r.migrateExemption()
 	return r
 }
@@ -965,6 +1000,9 @@ func main() {
 	}
 	r := newRelay(env("FANWAI_CONFIG", "/etc/fanwai/config.json"), env("FANWAI_DATA", "/var/lib/fanwai"), key,
 		env("FANWAI_UPSTREAM", "https://api.deepseek.com"))
+	workerCtx, stopWorker := context.WithCancel(context.Background())
+	defer stopWorker()
+	go r.inviteWorker(workerCtx)
 	adminMux := http.NewServeMux()
 	r.admin(adminMux)
 
@@ -986,7 +1024,9 @@ func main() {
 			r.sweep()
 		}
 	}()
-	srv := &http.Server{Addr: env("FANWAI_LISTEN", "127.0.0.1:8787"), Handler: r.routes(), ReadHeaderTimeout: 10 * time.Second}
+	// The longest reply is a chat call (110 s upstream limit); requests are small JSON.
+	srv := &http.Server{Addr: env("FANWAI_LISTEN", "127.0.0.1:8787"), Handler: r.routes(), ReadHeaderTimeout: 10 * time.Second,
+		ReadTimeout: 60 * time.Second, WriteTimeout: 180 * time.Second, IdleTimeout: 120 * time.Second}
 	adm := &http.Server{Addr: env("FANWAI_ADMIN", "127.0.0.1:8788"), Handler: adminMux, ReadHeaderTimeout: 10 * time.Second}
 	go func() {
 		if err := adm.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
@@ -1002,6 +1042,7 @@ func main() {
 	stop := make(chan os.Signal, 1)
 	signal.Notify(stop, syscall.SIGTERM, syscall.SIGINT)
 	<-stop
+	stopWorker()
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 	_ = srv.Shutdown(ctx)

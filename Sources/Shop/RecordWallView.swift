@@ -3,7 +3,14 @@ import UIKit
 
 /// The shared world stays mounted under both tabs. These scroll views provide the wall’s
 /// gestures, accessibility and existing record actions in the same world coordinates.
-struct RecordWallView: View {
+struct RecordWallView: View, @MainActor Equatable {
+    /// What the wall is drawn from. The actions reach the root view's state through its storage, so an older copy of
+    /// them does the same thing; comparing only the values keeps the wall (48 records, the search paper, its rows)
+    /// from being evaluated again each time the root view is (0.5.70).
+    static func == (a: Self, b: Self) -> Bool {
+        a.now == b.now && a.nowPlaying == b.nowPlaying && a.searchRequest == b.searchRequest
+            && a.wallRootReset == b.wallRootReset && a.bottomInset == b.bottomInset && a.embedInSpatialStage == b.embedInSpatialStage
+    }
     let now: SeedGraph.Entity?
     let nowPlaying: Bool
     var onOpen: (WorkID) -> Void
@@ -30,8 +37,13 @@ struct RecordWallView: View {
     @State private var shelfMeasure: PerfAction?
     @State private var shelfPosition = ScrollPosition(edge: .leading)
     @State private var cachedKept: [WorkID] = []
+    /// 收藏 as hung: one record per album (REQ-1208), newest first.
+    @State private var keptStacks: [AlbumStack] = []
     @State private var wallEntities: [WorkID: SeedGraph.Entity] = [:]
+    /// Every song on the shelf, the songs behind each record included.
     @State private var cachedRecents: [WorkID] = []
+    /// 最近听过 as it stands on the shelf: one record per album, newest first.
+    @State private var recentStacks: [AlbumStack] = []
     @State private var cachedTotalMusicRecents = 0
     @State private var cachedWalks: [WorkID: String] = [:]
     @State private var onlyTrails = false
@@ -55,9 +67,15 @@ struct RecordWallView: View {
         return work.isSong || work.isAlbum || work.isMusicWork
     }
     private var nowID: WorkID? { now.map { library.catalog.canonicalID(for: SeedLibraryBridge.workID($0.id)) } }
-    private var displayedKept: [WorkID] {
-        onlyTrails ? cachedKept.filter { cachedWalks[$0] != nil } : cachedKept
+    private var displayedStacks: [AlbumStack] {
+        onlyTrails ? keptStacks.filter(hasWalk) : keptStacks
     }
+    private func hasWalk(_ stack: AlbumStack) -> Bool { stack.members.contains { cachedWalks[$0] != nil } }
+    /// A stack counts as many 件 as the saved songs it takes down.
+    private var selectedItemCount: Int {
+        keptStacks.reduce(0) { $0 + (selected.contains(Self.selectionID($1)) ? $1.members.count : 0) }
+    }
+    private static func selectionID(_ stack: AlbumStack) -> String { "music:" + stack.key.rawValue }
     private struct ShelfInputs: Equatable {
         let revision: Int
         let recent: [WorkID]
@@ -70,23 +88,31 @@ struct RecordWallView: View {
     private func wallEntity(_ id: WorkID) -> SeedGraph.Entity {
         wallEntities[id] ?? SeedLibraryBridge.entity(for: id, in: library)
     }
+    /// The records' works and, for a stack, its album (the slip's title).
+    private var wallEntityIDs: Set<WorkID> {
+        Set(cachedKept + cachedRecents + keptStacks.filter(\.isGroup).map(\.key) + recentStacks.filter(\.isGroup).map(\.key))
+    }
 
     private func syncToolbarState() {
         if camera.wallCanMultiselect != (!cachedKept.isEmpty) { camera.wallCanMultiselect = !cachedKept.isEmpty }
         if camera.wallSelecting != selecting { camera.wallSelecting = selecting }
-        if camera.wallSelectedCount != selected.count { camera.wallSelectedCount = selected.count }
+        if camera.wallSelectedCount != selectedItemCount { camera.wallSelectedCount = selectedItemCount }
         if camera.wallInlineSearchActive != inlineSearchActive { camera.wallInlineSearchActive = inlineSearchActive }
     }
 
     /// O(N) cached shelf + kept derivation: never runs during scroll and never runs O(N^2) isSameSong.
+    /// Both hang one record per album (REQ-1208); the songs of an album go behind its record.
     private func refreshShelfAndKept() {
-        let nextKept = library.catalog.canonicalIDs(library.saved).filter(isMusic)
-        if cachedKept != nextKept {
+        let catalog = library.catalog
+        let albumKey: (WorkID) -> WorkID = { AlbumStack.key(for: $0, in: catalog) }
+        let nextKept = catalog.canonicalIDs(library.saved).filter(isMusic)
+        let nextStacks = AlbumStack.group(nextKept, key: albumKey)
+        if cachedKept != nextKept || keptStacks != nextStacks {
             if reduceMotion {
-                cachedKept = nextKept
+                cachedKept = nextKept; keptStacks = nextStacks
             } else {
                 withAnimation(.spring(response: 0.42, dampingFraction: 0.88)) {
-                    cachedKept = nextKept
+                    cachedKept = nextKept; keptStacks = nextStacks
                 }
             }
         }
@@ -96,7 +122,7 @@ struct RecordWallView: View {
         var nowKey: String?
         if let nowID {
             seenIDs.insert(nowID)
-            let w = library.catalog.work(nowID)
+            let w = catalog.work(nowID)
             let key = Self.dedupKey(w)
             if !key.isEmpty { nowKey = key; seenKeys.insert(key) }
         }
@@ -104,8 +130,8 @@ struct RecordWallView: View {
         var accepted: [WorkID] = []
         var totalMusic = (now != nil ? 1 : 0)
         for raw in library.recent {
-            let id = library.catalog.canonicalID(for: raw)
-            guard let work = library.catalog.works[id], isMusic(id) else { continue }
+            let id = catalog.canonicalID(for: raw)
+            guard let work = catalog.works[id], isMusic(id) else { continue }
             guard seenIDs.insert(id).inserted else { continue }
             let key = Self.dedupKey(work)
             if !key.isEmpty && !seenKeys.insert(key).inserted { continue }
@@ -113,9 +139,11 @@ struct RecordWallView: View {
                 if library.isSameSong(id, nowID) { continue }
             }
             totalMusic += 1
-            if accepted.count < 24 { accepted.append(id) }
+            if accepted.count < 200 { accepted.append(id) }
         }
-        cachedRecents = accepted
+        let stacks = Array(AlbumStack.group(accepted, key: albumKey).prefix(24))
+        recentStacks = stacks
+        cachedRecents = stacks.flatMap(\.members)
         cachedTotalMusicRecents = totalMusic
         syncToolbarState()
     }
@@ -157,10 +185,11 @@ struct RecordWallView: View {
     }
 
     var body: some View {
+        let _ = PerfAction.body("RecordWallView")
         ZStack(alignment: .top) {
             GeometryReader { geo in
                 let unit = geo.size.width / 402
-                let count = reviewing ? 48 : displayedKept.count
+                let count = reviewing ? 48 : displayedStacks.count
                 let last = ShopWorld.pieceOrigin(max(0, count-1))
                 let contentHeight = max(geo.size.height, (last.y + ShopWorld.pieceHeight + 200)*unit)
                 scene(size: geo.size).opacity(offsets.sceneOpacity)
@@ -169,8 +198,12 @@ struct RecordWallView: View {
                         Color.clear
                         wallControls(unit: unit)
                         if cachedKept.isEmpty && !reviewing {
+                            // Hidden while a record's slip is open: on an empty wall the hint sat just under the slip
+                            // of a record on the shelf and read as part of it (TF 12-05 「预览问题」).
                             emptyWall(layout: RecordWallLayout(width: geo.size.width))
-                        } else if displayedKept.isEmpty && onlyTrails && !reviewing {
+                                .opacity(selectedSlip == nil ? 1 : 0)
+                                .animation(.easeOut(duration: 0.2), value: selectedSlip == nil)
+                        } else if displayedStacks.isEmpty && onlyTrails && !reviewing {
                             Text("还没有挖出线索的收藏").font(.system(size: 13.5))
                                 .foregroundStyle(ShopStyle.secondary).offset(x: 32*unit, y: ShopWorld.firstRow*unit)
                         }
@@ -229,7 +262,7 @@ struct RecordWallView: View {
                 .accessibilityIdentifier("wall-scroll")
                 .accessibilityValue(reviewing ? String(format: "%.3f", offsets.wall) : "")
                 if let slip = selectedSlip, camera.progress == 1 {
-                    WallSlipLayer(slip: slip, unit: unit, wall: offsets.wall, dismiss: { annotating = nil })
+                    WallSlipLayer(slip: slip, unit: unit, wall: offsets.wall, dismiss: { PerfAction("slip-close").finish(after: 0.7); annotating = nil }).id(slip.key)
                         .animation(.snappy(duration: 0.25), value: slip.key)
                 }
             }
@@ -241,13 +274,24 @@ struct RecordWallView: View {
                     .opacity(inlineSearchActive ? 0.55 : 0)
                     .allowsHitTesting(inlineSearchActive)
                     .onTapGesture { dismissInlineSearch() }
+                let paperTop = 118 * unit
+                let paperHeight = max(0, geo.size.height - paperTop)
+                // 0.5.70 (98), anson 12-10 「唱片墙往下拉的时候下面会看到」: the paper rose from the bottom edge, through the
+                // dock, for a pull that goes down. It now unrolls downward from under the search field, the way the wall was
+                // pulled — its words stay where they will be read, and only its leading edge (with a little shadow) travels.
                 searchPaper
-                    .frame(width: geo.size.width, height: max(0, geo.size.height - 118 * unit))
+                    .frame(width: geo.size.width, height: paperHeight)
                     .background(CluePaperSurface())
+                    .mask(alignment: .top) { Rectangle().frame(height: inlineSearchActive ? paperHeight : 0) }
+                    .overlay(alignment: .top) {
+                        PaperEdgeShadow().rotationEffect(.degrees(180))
+                            .offset(y: inlineSearchActive ? paperHeight : 0)
+                            .opacity(inlineSearchActive ? 1 : 0)
+                    }
                     .overlay(alignment: .top) {
                         PaperEdgeShadow().offset(y: -PaperEdgeShadow.height).opacity(inlineSearchActive ? 1 : 0)
                     }
-                    .offset(y: inlineSearchActive ? 118 * unit : geo.size.height + PaperEdgeShadow.height)
+                    .offset(y: paperTop)
                     .allowsHitTesting(inlineSearchActive)
                     .accessibilityHidden(!inlineSearchActive)
             }.ignoresSafeArea(.container).allowsHitTesting(inlineSearchActive)
@@ -257,7 +301,7 @@ struct RecordWallView: View {
             active: !embedInSpatialStage,
             inlineSearchActive: inlineSearchActive,
             selecting: selecting,
-            selectedCount: selected.count,
+            selectedCount: selectedItemCount,
             canMultiselect: !cachedKept.isEmpty,
             onSearch: { activateInlineSearch(fromPull: false) },
             onStartSelect: { startSelecting() },
@@ -265,8 +309,8 @@ struct RecordWallView: View {
             onDoneSelect: { finishSelecting() }
         ))
         .task(id: shelfRefreshKey) { refreshShelfAndKept() }
-        .task(id: Set(cachedKept + cachedRecents)) {
-            let ids = Set(cachedKept + cachedRecents)
+        .task(id: wallEntityIDs) {
+            let ids = wallEntityIDs
             // Track the catalogue and artwork read by the existing identity bridge.
             // Finger movement and selection changes do not reconstruct every record.
             let snapshots = Observations {
@@ -336,7 +380,7 @@ struct RecordWallView: View {
             }
         }
         .confirmationDialog("从唱片墙取下所选？", isPresented: $confirmingRemoval, titleVisibility: .visible) {
-            Button("取下 \(selected.count) 件", role: .destructive, action: removeSelected)
+            Button("取下 \(selectedItemCount) 件", role: .destructive, action: removeSelected)
             Button("取消", role: .cancel) {}
         }
         .sheet(isPresented: $showingHistory) {
@@ -394,18 +438,21 @@ struct RecordWallView: View {
                     (0..<48).map { Record(review: WorldReview.frames[$0 % WorldReview.frames.count], index: $0, hasTrail: $0 % 2 == 1) })
         }
         #endif
-        func record(_ id: WorkID) -> Record {
-            var record = Record(wallEntity(id))
-            record.hasTrail = cachedWalks[id] != nil
+        // One record per album and nothing hung behind it (anson 12-09: stacked sleeves looked
+        // odd; the song list in the slip is enough).
+        func record(_ stack: AlbumStack) -> Record {
+            var record = Record(wallEntity(stack.front))
+            record.hasTrail = hasWalk(stack)
             return record
         }
-        return (now.map(Record.init), cachedRecents.map(record), displayedKept.map(record))
+        return (now.map(Record.init), recentStacks.map(record), displayedStacks.map(record))
     }
     private func scene(size: CGSize) -> some View {
         let data = worldRecords
         return WallSceneViewport(stand: data.stand, recent: data.recent, saved: data.saved,
                                  total: reviewing ? 28 : cachedTotalMusicRecents, onlyTrails: onlyTrails,
-                                 playing: reviewing ? WorldReview.number("play") != 0 : nowPlaying, offsets: offsets)
+                                 playing: reviewing ? WorldReview.number("play") != 0 : nowPlaying, offsets: offsets,
+                                 filter: !cachedKept.isEmpty || reviewing)
     }
     @ViewBuilder private func wallControls(unit: CGFloat) -> some View {
         if let now {
@@ -414,12 +461,12 @@ struct RecordWallView: View {
                 .offset(x: ShopWorld.standKit.minX*unit, y: ShopWorld.standKit.minY*unit)
                 .accessibilityLabel(now.title).accessibilityIdentifier("wall-now")
         }
-        let items = cachedRecents
+        let items = recentStacks
         ScrollView(.horizontal) {
             HStack(spacing: 0) {
-                ForEach(items, id: \.self) { id in
-                    let entity = wallEntity(id)
-                    WallRecordHit(id: "recent-" + id.rawValue, title: SongTitlePresentation(entity.title).title, caption: entity.subtitle,
+                ForEach(items, id: \.key) { stack in
+                    let entity = wallEntity(stack.isGroup ? stack.key : stack.front)
+                    WallRecordHit(id: "recent-" + stack.handle.rawValue, title: SongTitlePresentation(entity.title).title, caption: entity.subtitle,
                                   size: CGSize(width: ShopWorld.sleeve*unit, height: ShopWorld.sleeveHeight*unit),
                                   annotating: $annotating)
                         .frame(width: ShopWorld.stripStep*unit, alignment: .leading)
@@ -448,24 +495,27 @@ struct RecordWallView: View {
         .offset(x: ShopWorld.stripClipX*unit, y: ShopWorld.stripTop*unit)
         .accessibilityIdentifier("wall-shelf")
         .accessibilityValue(reviewing ? String(format:"%.3f",offsets.shelf) : "")
-        ForEach(Array(displayedKept.enumerated()), id: \.element) { i, id in
+        ForEach(Array(displayedStacks.enumerated()), id: \.element.key) { i, stack in
             let origin = ShopWorld.pieceOrigin(i)
-            frame(id, rect: CGRect(x: origin.x*unit, y: origin.y*unit, width: ShopWorld.piece*unit, height: ShopWorld.pieceHeight*unit))
+            frame(stack, rect: CGRect(x: origin.x*unit, y: origin.y*unit, width: ShopWorld.piece*unit, height: ShopWorld.pieceHeight*unit))
         }
-        Button {
-            withAnimation(.snappy(duration: 0.25)) { onlyTrails.toggle() }
-        } label: {
-            Color.clear.frame(width: 34*unit, height: 34*unit).contentShape(.circle)
-        }.buttonStyle(.plain).accessibilityLabel(onlyTrails ? "显示全部收藏" : "仅看有线索")
-            .accessibilityIdentifier("wall-filter-trails")
-            .offset(x: (ShopWorld.filterButtonCenter.x-17)*unit, y: (ShopWorld.filterButtonCenter.y-17)*unit)
+        if !cachedKept.isEmpty || reviewing {
+            Button {
+                withAnimation(.snappy(duration: 0.25)) { onlyTrails.toggle() }
+            } label: {
+                Color.clear.frame(width: 34*unit, height: 34*unit).contentShape(.circle)
+            }.buttonStyle(.plain).accessibilityLabel(onlyTrails ? "显示全部收藏" : "仅看有线索")
+                .accessibilityIdentifier("wall-filter-trails")
+                .offset(x: (ShopWorld.filterButtonCenter.x-17)*unit, y: (ShopWorld.filterButtonCenter.y-17)*unit)
+        }
     }
 
     // MARK: the frames
 
-    @ViewBuilder private func frame(_ id: WorkID, rect: CGRect) -> some View {
-        let entity = wallEntity(id)
-        let selectionID = "music:" + id.rawValue
+    /// A record on the wall; a stack is picked, slipped and taken down as one record.
+    @ViewBuilder private func frame(_ stack: AlbumStack, rect: CGRect) -> some View {
+        let entity = wallEntity(stack.isGroup ? stack.key : stack.front)
+        let selectionID = Self.selectionID(stack)
         Color.clear.frame(width: rect.width, height: rect.height)
             .overlay(alignment: .topTrailing) {
                 if selecting {
@@ -479,9 +529,9 @@ struct RecordWallView: View {
                     Button { if !selected.insert(selectionID).inserted { selected.remove(selectionID) } } label: { Color.clear.contentShape(.rect) }
                         .buttonStyle(.plain)
                         .accessibilityLabel(entity.title).accessibilityValue(selected.contains(selectionID) ? "已选择" : "未选择")
-                        .accessibilityIdentifier("collection-select-" + id.rawValue)
+                        .accessibilityIdentifier("collection-select-" + stack.handle.rawValue)
                 } else {
-                    WallRecordHit(id: id.rawValue, title: SongTitlePresentation(entity.title).title,
+                    WallRecordHit(id: stack.handle.rawValue, title: SongTitlePresentation(entity.title).title,
                                   caption: entity.subtitle, size: rect.size,
                                   annotating: $annotating)
                 }
@@ -492,13 +542,27 @@ struct RecordWallView: View {
     private var selectedSlip: WallSlip? {
         guard let key = annotating else { return nil }
         let recent = key.hasPrefix("recent-")
-        let ids = recent ? cachedRecents : displayedKept
-        if let index = ids.firstIndex(where: { (recent ? "recent-" : "") + $0.rawValue == key }) {
-            let id = ids[index]
-            let entity = wallEntity(id)
-            return WallSlip(key: key, rect: recordRect(index, recent: recent), title: SongTitlePresentation(entity.title).title,
-                            caption: entity.subtitle, record: Record(entity), hasTrail: cachedWalks[id] != nil,
-                            items: wallActions(for: id, entity: entity, kept: !recent))
+        let stacks = recent ? recentStacks : displayedStacks
+        if let index = stacks.firstIndex(where: { (recent ? "recent-" : "") + $0.handle.rawValue == key }) {
+            let stack = stacks[index]
+            let front = wallEntity(stack.front)
+            guard stack.isGroup else {
+                return WallSlip(key: key, rect: recordRect(index, recent: recent), title: SongTitlePresentation(front.title).title,
+                                caption: front.subtitle, record: Record(front), hasTrail: hasWalk(stack),
+                                items: wallActions(for: stack.front, entity: front, kept: !recent))
+            }
+            // An album's slip names the album and lists the songs saved from it, newest first.
+            // One song is always picked (the newest to begin with); the actions below act on
+            // that song, and tapping another row moves the pick (anson 12-09: 「想清楚逻辑」).
+            let album = wallEntity(stack.key)
+            let rows = stack.members.map { id in
+                let entity = wallEntity(id)
+                return WallSlipRow(id: id.rawValue, title: id == stack.key ? "整张专辑" : SongTitlePresentation(entity.title).title,
+                                   items: wallActions(for: id, entity: entity, kept: !recent))
+            }
+            return WallSlip(key: key, rect: recordRect(index, recent: recent), title: SongTitlePresentation(album.title).title,
+                            caption: album.subtitle, record: Record(front), hasTrail: hasWalk(stack),
+                            items: rows[0].items, rows: rows)
         }
         #if DEBUG && targetEnvironment(simulator)
         if reviewing, key == "c4" || key == "r0" {
@@ -531,10 +595,13 @@ struct RecordWallView: View {
         list.append(WallPopoverAction(title:"线索",symbol:"trail",style:.normal) {
             if let root = cachedWalks[id] { onTrail(root) } else { onClue(id) }
         })
-        if library.catalog.work(id).isSong {
+        // A song plays; a whole album plays where Apple Music has it as one selection.
+        let work = library.catalog.work(id)
+        let playable = work.isSong || (library.playbackPlatform == .apple && work.queueSelection != nil)
+        if playable {
             list.append(WallPopoverAction(title: "播放", symbol: "play.fill", style: .normal) { library.listen(id) })
         }
-        if library.playbackPlatform == .apple, library.catalog.work(id).isSong, library.next != id {
+        if library.playbackPlatform == .apple, playable, library.next != id {
             list.append(WallPopoverAction(title: "下一首", symbol: "text.line.first.and.arrowtriangle.forward", style: .normal) { onNext(id) })
         }
         if kept {
@@ -551,9 +618,11 @@ struct RecordWallView: View {
 
     private func removeSelected() {
         withAnimation(.spring(response: 0.44, dampingFraction: 0.88)) {
-            for id in cachedKept where selected.contains("music:" + id.rawValue) {
-                let entity = SeedLibraryBridge.entity(for: id, in: library)
-                library.withStarFeedback(.capture(entity, library: library, surface: "collection")) { library.toggleSaved(id) }
+            for stack in keptStacks where selected.contains(Self.selectionID(stack)) {
+                for id in stack.members {
+                    let entity = SeedLibraryBridge.entity(for: id, in: library)
+                    library.withStarFeedback(.capture(entity, library: library, surface: "collection")) { library.toggleSaved(id) }
+                }
             }
             selected.removeAll()
             selecting = false
@@ -693,8 +762,12 @@ struct RecordWallView: View {
                     } else if !empty, let err = searchModel.failed[.music] {
                         Text(err).foregroundStyle(CluePaper.ink2)
                         Button("重试") { searchModel.run(searchText, scope: .music, library: library) }
-                    } else if !empty && inlineSearchSongResults.isEmpty && searchModel.query == searchText {
-                        ContentUnavailableView.search(text: searchText)
+                    } else if !empty && inlineSearchSongResults.isEmpty
+                                && searchModel.query == searchText.trimmingCharacters(in: .whitespacesAndNewlines) {
+                        // 0.5.70: the model keeps the trimmed words, so a search ending in a space never matched and the
+                        // paper stayed blank; and the words are set on the paper, not in the system's grey placeholder.
+                        Text("没找到「\(searchText.trimmingCharacters(in: .whitespacesAndNewlines))」")
+                            .foregroundStyle(CluePaper.ink2).accessibilityIdentifier("search-none")
                     }
                 }.padding(.leading, 24).padding(.trailing, 22).padding(.top, 20)
             }.scrollDismissesKeyboard(.interactively).accessibilityIdentifier("search-results")
@@ -753,14 +826,16 @@ private struct WallSceneViewport: View {
     let onlyTrails: Bool
     let playing: Bool
     let offsets: WallOffsets
+    let filter: Bool
     private let camera = WallCamera.shared
     var body: some View {
+        let _ = PerfAction.body("WallSceneViewport")
         let e = WorldReview.number("e") ?? camera.progress
         ShopWorldScene(stand: camera.clueOld.map(ShopWorldScene.Record.init) ?? stand,
                        arriving: camera.clueNew.map(ShopWorldScene.Record.init), level: camera.level,
                        recent: recent, saved: saved, total: total, onlyTrails: onlyTrails, playing: playing,
                        e: e, wall: e == 0 ? 0 : offsets.searchHold ?? WorldReview.number("wall") ?? WorldReview.number("over").map { -$0 } ?? offsets.wall,
-                       shelf: WorldReview.number("shelf") ?? offsets.shelf).equatable()
+                       shelf: WorldReview.number("shelf") ?? offsets.shelf, filter: filter).equatable()
     }
 }
 
@@ -1033,7 +1108,7 @@ private struct WallRecordHit: View {
     let size: CGSize
     @Binding var annotating: String?
     var body: some View {
-        Button { annotating = id } label: { Color.clear.contentShape(.rect) }
+        Button { PerfAction("slip").finish(after: 0.7); annotating = id } label: { Color.clear.contentShape(.rect) }
             .buttonStyle(.plain).frame(width: size.width, height: size.height)
             .accessibilityLabel(title + (caption.isEmpty ? "" : "，" + caption))
             .accessibilityIdentifier("shop-work-" + id)
@@ -1048,6 +1123,15 @@ private struct WallSlip {
     let record: ShopWorldScene.Record
     let hasTrail: Bool
     let items: [WallPopoverAction]
+    /// An album's saved songs, newest first, between the caption and the actions (REQ-1208).
+    /// Each row carries its own actions; the slip shows the picked row's.
+    var rows: [WallSlipRow] = []
+}
+
+private struct WallSlipRow: Identifiable {
+    let id: String
+    let title: String
+    let items: [WallPopoverAction]
 }
 
 private struct WallSlipLayer: View {
@@ -1057,6 +1141,22 @@ private struct WallSlipLayer: View {
     let dismiss: () -> Void
     @State private var open = false
     @State private var closing = false
+    /// The row the actions act on; the newest song until another row is tapped.
+    @State private var picked: String?
+    private static let rowHeight: CGFloat = 34
+    private var pickedRow: WallSlipRow? { slip.rows.first { $0.id == picked } ?? slip.rows.first }
+    /// The same columns whichever row is picked, so the actions never shift under the finger;
+    /// one the picked row cannot do stays in place, dimmed.
+    private var columns: [WallPopoverAction] {
+        guard slip.rows.count > 1 else { return pickedRow?.items ?? slip.items }
+        let order = ["翻看", "线索", "播放", "下一首", "收藏", "取下"]
+        var seen: [WallPopoverAction] = []
+        for row in slip.rows { for item in row.items where !seen.contains(where: { $0.title == item.title }) { seen.append(item) } }
+        return seen.sorted { (order.firstIndex(of: $0.title) ?? order.count) < (order.firstIndex(of: $1.title) ?? order.count) }
+    }
+    /// Up to four songs show at once; a longer list scrolls inside the slip.
+    private var listHeight: CGFloat { CGFloat(min(slip.rows.count, 4)) * Self.rowHeight }
+    private var height: CGFloat { 142 + listHeight }
 
     private func close(_ action: (() -> Void)? = nil) {
         guard !closing else { return }
@@ -1065,8 +1165,9 @@ private struct WallSlipLayer: View {
         action?()
     }
     var body: some View {
+        let _ = PerfAction.body("WallSlipLayer")
         let rect = slip.rect.offsetBy(dx: 0, dy: -wall)
-        let below = rect.maxY + 150 < 774
+        let below = rect.maxY + height + 8 < 774
         ZStack(alignment: .topLeading) {
             Button { close() } label: {
                 Color(red: 10/255, green: 7/255, blue: 5/255).opacity(open ? 0.42 : 0)
@@ -1074,9 +1175,9 @@ private struct WallSlipLayer: View {
             }.buttonStyle(.plain).accessibilityLabel("收起纸签")
             ZStack(alignment: .topLeading) {
                 paper(below: below)
-                    .mask(alignment: below ? .top : .bottom) { Rectangle().frame(height: open ? 142 : 0) }
+                    .mask(alignment: below ? .top : .bottom) { Rectangle().frame(height: open ? height : 0) }
                     .shadow(color: .black.opacity(0.45), radius: 15, y: 14)
-                    .offset(x: min(86, max(16, rect.midX - 150)), y: below ? rect.maxY - 8 : rect.minY - 134)
+                    .offset(x: min(86, max(16, rect.midX - 150)), y: below ? rect.maxY - 8 : rect.minY - (height - 8))
                 cover
                     .frame(width: rect.width, height: rect.height).clipped()
                     .overlay(alignment: .bottomTrailing) {
@@ -1105,8 +1206,9 @@ private struct WallSlipLayer: View {
     private func paper(below: Bool) -> some View {
         let t0: CGFloat = below ? 22 : 14
         let ruleY = t0 + 50
-        let columnWidth = 264 / CGFloat(max(1, slip.items.count))
-        let actionCenterY = (ruleY + 0.5 + (below ? 142 : 134)) / 2
+        let columns = columns
+        let columnWidth = 264 / CGFloat(max(1, columns.count))
+        let actionCenterY = (ruleY + listHeight + 0.5 + (below ? height : height - 8)) / 2
         let red = Color(red: 154/255, green: 59/255, blue: 44/255)
         return ZStack(alignment: .topLeading) {
             CluePaperSurface()
@@ -1115,16 +1217,43 @@ private struct WallSlipLayer: View {
             Text(slip.caption).font(.system(size: 12.5)).foregroundStyle(CluePaper.ink2).lineLimit(1)
                 .frame(width: 264, alignment: .leading).offset(x: 18, y: t0 + 26)
             CluePaper.rule.frame(width: 264, height: 0.5).offset(x: 18, y: ruleY)
-            ForEach(Array(slip.items.enumerated()), id: \.element.id) { index, item in
+            if !slip.rows.isEmpty {
+                ScrollView {
+                    VStack(spacing: 0) {
+                        ForEach(slip.rows) { row in
+                            let on = row.id == pickedRow?.id
+                            Button { withAnimation(.snappy(duration: 0.2)) { picked = row.id } } label: {
+                                HStack(spacing: 9) {
+                                    Circle().fill(CluePaper.accent).frame(width: 5, height: 5).opacity(on ? 1 : 0)
+                                    Text(row.title).font(.system(size: 14.5, weight: on ? .semibold : .regular))
+                                        .foregroundStyle(on ? CluePaper.ink : CluePaper.ink2).lineLimit(1)
+                                    Spacer(minLength: 0)
+                                }
+                                .padding(.leading, 7)
+                                .frame(width: 264, height: Self.rowHeight - 0.5)
+                                .background { if on { RoundedRectangle(cornerRadius: 4).fill(CluePaper.accent.opacity(0.11)) } }
+                                .contentShape(.rect)
+                            }.buttonStyle(.plain).accessibilityIdentifier("wall-slip-song-" + row.id)
+                                .accessibilityAddTraits(on ? .isSelected : [])
+                            CluePaper.rule.frame(width: 264, height: 0.5)
+                        }
+                    }
+                }
+                .scrollDisabled(slip.rows.count <= 4).scrollIndicators(.hidden)
+                .frame(width: 264, height: listHeight).offset(x: 18, y: ruleY + 0.5)
+            }
+            ForEach(Array(columns.enumerated()), id: \.element.id) { index, column in
                 let x = 18 + CGFloat(index) * columnWidth
-                if index > 0 && (item.title == "收藏" || item.title == "取下") {
+                let live = pickedRow.map { row in row.items.first { $0.title == column.title } } ?? column
+                if index > 0 && (column.title == "收藏" || column.title == "取下") {
                     CluePaper.rule.frame(width: 0.5, height: 36)
                         .position(x: x, y: actionCenterY)
                 }
-                slipButton(item, width: columnWidth, red: red)
+                slipButton(live ?? column, width: columnWidth, red: red)
+                    .disabled(live == nil).opacity(live == nil ? 0.32 : 1)
                     .position(x: x + columnWidth / 2, y: actionCenterY)
             }
-        }.frame(width: 300, height: 142).clipShape(.rect(cornerRadius: 3)).contentShape(.rect)
+        }.frame(width: 300, height: height).clipShape(.rect(cornerRadius: 3)).contentShape(.rect)
         .gesture(DragGesture().onEnded { if $0.translation.height > 0 { close() } })
     }
     private func slipButton(_ item: WallPopoverAction, width: CGFloat, red: Color) -> some View {
@@ -1142,7 +1271,7 @@ private struct WallSlipLayer: View {
     }
 }
 
-private struct WallSlipIcon: View {
+struct WallSlipIcon: View {
     let symbol: String
     var body: some View {
         Group {
@@ -1165,17 +1294,25 @@ private struct WallSlipIcon: View {
 }
 
 struct CluePaperSurface: View {
+    /// 0.5.70: the grain is laid as image tiles. Drawn in a Canvas, the search paper's whole surface (402 × 756 pt)
+    /// was rasterised again by SwiftUI on the main thread on every frame of a 线索 page turn and of the search
+    /// opening — 52 to 56 times per motion — although nothing on it had changed.
     var body: some View {
-        CluePaper.paper.overlay {
-            Canvas { context, bounds in
-                let image = Image(uiImage: ShopPlates.shared.worldImage("clue-paper.jpg"))
+        CluePaper.paper.overlay(alignment: .topLeading) {
+            GeometryReader { geo in
                 let tile: CGFloat = 402
-                for y in stride(from: CGFloat.zero, to: max(1, bounds.height), by: tile) {
-                    for x in stride(from: CGFloat.zero, to: max(1, bounds.width), by: tile) {
-                        context.draw(image, in: CGRect(x: x, y: y, width: tile, height: tile))
+                let columns = max(1, Int(ceil(geo.size.width / tile))), rows = max(1, Int(ceil(geo.size.height / tile)))
+                VStack(spacing: 0) {
+                    ForEach(0..<rows, id: \.self) { _ in
+                        HStack(spacing: 0) {
+                            ForEach(0..<columns, id: \.self) { _ in
+                                Image(uiImage: ShopPlates.shared.worldImage("clue-paper.jpg")).resizable().frame(width: tile, height: tile)
+                            }
+                        }
                     }
                 }
-            }.allowsHitTesting(false)
+                .frame(width: geo.size.width, height: geo.size.height, alignment: .topLeading)
+            }.allowsHitTesting(false).accessibilityHidden(true)
         }.clipped()
     }
 }
@@ -1227,7 +1364,7 @@ private struct WallHistorySheet: View {
                     Button("清除") { confirmingClear = true }.tint(ShopStyle.accent).disabled(ids.isEmpty)
                         .confirmationDialog("清除最近听过的？", isPresented: $confirmingClear, titleVisibility: .visible) {
                             Button("清除", role: .destructive) { SearchHistory.shared.clear(); library.clearBrowsingHistory() }
-                        } message: { Text("查过的幕后和线索还在，再听到这首歌就能看到。") }
+                        } message: { Text("查过的故事和线索还在，再听到这首歌就能看到。") }
                 }
             }
         }

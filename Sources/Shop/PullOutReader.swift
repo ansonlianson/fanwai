@@ -47,6 +47,17 @@ struct PullOutStorySnapshot {
     @ObservationIgnored var cabinetLocked = true
     @ObservationIgnored weak var scrollView: UIScrollView?
     @ObservationIgnored var lastGesture = "none"
+    /// The names in the story being shown, found once per story and state of the catalogue (0.5.70): the article is
+    /// evaluated two or three times as it opens, and finding them runs a dozen regular expressions over the text.
+    @ObservationIgnored var linksMemo: (key: String, links: StoryTextLinks)?
+    func links(for snapshot: PullOutStorySnapshot, library: Library) -> StoryTextLinks {
+        let key = snapshot.key + "|" + (snapshot.subject ?? "") + "|" + String(library.catalog.revision)
+            + "|" + String(snapshot.story.entityLinks.count) + "|" + String(snapshot.story.mentions?.count ?? 0)
+        if let memo = linksMemo, memo.key == key { return memo.links }
+        let links = StoryInteractionPolicy.links(snapshot.story, subjectID: snapshot.subject, library: library)
+        linksMemo = (key, links)
+        return links
+    }
 
     var progress: CGFloat { min(1, max(0, offset / max(1, travel))) }
     private func updateReadingState() {
@@ -118,8 +129,7 @@ struct PullOutArticleSurface<Content: View>: View {
     }
     var body: some View {
         content.background {
-            LinearGradient(colors: [Color(red: 0.024, green: 0.008, blue: 0), ShopWorld.veilColor], startPoint: .top, endPoint: .bottom)
-                .overlay(alignment: .top) { Color.white.opacity(0.06 * reader.progress).frame(height: 0.5) }
+            StoryPaper(lit: reader.progress)
                 .opacity(shopReadingWall ? reader.progress : 1)
         }
         .frame(width: width, height: height, alignment: .top).clipped()
@@ -282,6 +292,7 @@ struct PullOutMore: View {
 }
 
 struct PullOutFade: View {
+    @Environment(\.shopReadingWall) private var shopReadingWall
     let reader: PullOutReader
     let width: CGFloat
     let height: CGFloat
@@ -290,26 +301,77 @@ struct PullOutFade: View {
     let reachesCabinet: Bool
     let reduceMotion: Bool
     var body: some View {
+        // Where the story's paper shows at rest (a pushed work page), the text fades into the paper, not into black.
+        let veil = shopReadingWall ? ShopWorld.veilColor : StoryPaper.stock
         if reader.canExpand {
             VStack(spacing: 0) {
             LinearGradient(stops: reachesCabinet ? [.init(color: .clear, location: 0),
-                .init(color: ShopWorld.veilColor.opacity(0.32), location: 0.35),
-                .init(color: ShopWorld.veilColor.opacity(0.72), location: 0.68),
-                .init(color: ShopWorld.veilColor.opacity(0.94), location: 0.90),
-                .init(color: ShopWorld.veilColor, location: 1)] : [
+                .init(color: veil.opacity(0.32), location: 0.35),
+                .init(color: veil.opacity(0.72), location: 0.68),
+                .init(color: veil.opacity(0.94), location: 0.90),
+                .init(color: veil, location: 1)] : [
                 .init(color: .clear, location: 0),
-                .init(color: ShopWorld.veilColor.opacity(0.55), location: 0.45),
-                .init(color: ShopWorld.veilColor.opacity(0.93), location: 0.76),
-                .init(color: ShopWorld.veilColor, location: 1)], startPoint: .top, endPoint: .bottom)
+                .init(color: veil.opacity(0.55), location: 0.45),
+                .init(color: veil.opacity(0.93), location: 0.76),
+                .init(color: veil, location: 1)], startPoint: .top, endPoint: .bottom)
                 .frame(height: max(1, bottom - top))
                 // The cabinet has transparent gaps above the dividers. Keep
                 // the remaining article hidden there instead of revealing a
                 // bright line of text below the end of the gradient.
-                ShopWorld.veilColor.frame(height: max(0, height - bottom))
+                veil.frame(height: max(0, height - bottom))
             }.frame(width: width).offset(y: top)
                 .modifier(PullOutSceneMotion(progress: reader.cabinet, layer: .fade,
                     travel: reader.travel, cabinetExit: 0, reduceMotion: reduceMotion))
                 .allowsHitTesting(false)
+        }
+    }
+}
+
+/// The sheet the story is printed on (0.5.70, anson 12-10 picked B of AUDIT-1210 ①): still dark for reading at night,
+/// but stock rather than a black void — the shop paper's grain at low strength, and a top edge that catches the light
+/// as the sheet is lifted toward it, the same gesture as the 线索 paper rising. Image tiles and gradients only, so the
+/// moving sheet is composited, never redrawn.
+struct StoryPaper: View {
+    /// 0 lying under the shelf, 1 lifted.
+    var lit: CGFloat
+    static let stock = Color(red: 22.0 / 255, green: 17.0 / 255, blue: 13.0 / 255)
+    static let edge = Color(red: 74.0 / 255, green: 62.0 / 255, blue: 48.0 / 255)
+    @Environment(\.displayScale) private var displayScale
+    var body: some View {
+        // Only the lit edge follows the finger; the grain is its own view with no inputs, laid out once.
+        StoryPaperGrain().equatable()
+            .background(Self.stock)
+            .overlay(alignment: .top) {
+                VStack(spacing: 0) {
+                    Self.edge.frame(height: 2 / max(1, displayScale))
+                    // The light falls off with the square of the distance from the edge, over 13 pt.
+                    LinearGradient(stops: [.init(color: .white.opacity(0.10), location: 0), .init(color: .white.opacity(0.056), location: 0.25),
+                                           .init(color: .white.opacity(0.025), location: 0.5), .init(color: .white.opacity(0.006), location: 0.75),
+                                           .init(color: .white.opacity(0), location: 1)], startPoint: .top, endPoint: .bottom)
+                        .frame(height: 13)
+                }
+                .opacity(lit)
+            }
+            .allowsHitTesting(false).accessibilityHidden(true)
+    }
+}
+
+/// The story paper's grain: 402-pt tiles (the texture is 1206 px, drawn 1:1 at 3×), as many as the sheet needs.
+private struct StoryPaperGrain: View, Equatable {
+    var body: some View {
+        GeometryReader { geo in
+            let tile: CGFloat = 402
+            let columns = max(1, Int(ceil(geo.size.width / tile))), rows = max(1, Int(ceil(geo.size.height / tile)))
+            VStack(spacing: 0) {
+                ForEach(0..<rows, id: \.self) { _ in
+                    HStack(spacing: 0) {
+                        ForEach(0..<columns, id: \.self) { _ in
+                            Image(uiImage: ShopPlates.shared.worldImage("story-paper.jpg")).resizable().frame(width: tile, height: tile)
+                        }
+                    }
+                }
+            }
+            .frame(width: geo.size.width, height: geo.size.height, alignment: .topLeading).clipped()
         }
     }
 }

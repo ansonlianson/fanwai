@@ -11,6 +11,12 @@ enum PlatformCatalogFixtures {
         return .init(directory: nil, paced: false, loader: { request in
             guard let url = request.url else { throw CatalogError.invalidLink }
             let name: String
+            if url.host == "c.y.qq.com", url.path.contains("search"), url.query?.removingPercentEncoding?.contains("晴天") == true,
+               let recorded = ProcessInfo.processInfo.environment["PIANWAI_RECOGNITION_QQ"],
+               recorded.hasSuffix("/Tests/Fixtures/Recognition/qq-sunny.json") {
+                return (try Data(contentsOf: URL(fileURLWithPath: recorded)),
+                        HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!)
+            }
             if url.host == "c.y.qq.com" { name = url.path.contains("single_song") ? "detail-qq-003d5zeF2C0zOc.json" : "qq-pool.json" }
             else if url.host == "music.163.com" { name = url.path.contains("song/detail") ? "detail-netease-3372716764.json" : "netease-pool.json" }
             else { throw CatalogError.invalidLink }

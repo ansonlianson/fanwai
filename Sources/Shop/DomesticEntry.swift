@@ -210,7 +210,16 @@ struct ClipboardPrompt: View {
     var onDismiss: () -> Void
     var body: some View {
         HStack(spacing: 11) {
-            PlatformIcon(platform: platform, size: 30).padding(.leading, 4)
+            // Which app the link came from is unknown until it is pasted: an Apple Music reader
+            // may well have copied it in 网易云, so only QQ / 网易云 readers see their app here.
+            if platform == .apple {
+                Image(systemName: "link").font(.system(size: 14, weight: .semibold)).foregroundStyle(ShopStyle.accent)
+                    .frame(width: 30, height: 30)
+                    .background(ShopStyle.accent.opacity(0.16), in: .rect(cornerRadius: 30 * 0.225, style: .continuous))
+                    .padding(.leading, 4).accessibilityHidden(true)
+            } else {
+                PlatformIcon(platform: platform, size: 30).padding(.leading, 4)
+            }
             Text("查刚复制的链接").font(.system(size: 14.5, weight: .semibold)).foregroundStyle(ArtworkPalette.tx)
                 .lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
             ClipboardPasteButton(onPaste: onPaste)

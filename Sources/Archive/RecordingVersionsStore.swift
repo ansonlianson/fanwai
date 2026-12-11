@@ -40,9 +40,8 @@ final class RecordingVersionsStore {
         let artists = Set(saved[key(work, country: library.country)]?.artistIDs ?? [])
         // Existing exact store results can already be available from another
         // page or a prior picker. Reuse without another network request.
-        let local = catalog.works.values.filter {
-            $0.isSong && $0.appleMusicURL != nil && RecordingCatalogMatch.matchesCandidate($0, source: work)
-                && credited($0, source: work, artists: artists)
+        let local = appleSongs(titled: work, catalog: catalog).filter {
+            RecordingCatalogMatch.matchesCandidate($0, source: work) && credited($0, source: work, artists: artists)
         }
             .sorted(by: order).map(\.id)
         var seen = Set(known)
@@ -52,6 +51,43 @@ final class RecordingVersionsStore {
                 && credited(catalog.work($0), source: work, artists: artists)
         }
         return Versions(known: Array(known.prefix(5)), candidates: Array(candidates.prefix(max(0, 5 - known.count))))
+    }
+
+    // MARK: Store songs by title (0.5.70)
+    // Every work in the catalogue used to be compared with the card's names — folding scripts and stripping version
+    // words for each — once per card, again after every change to the catalogue: 10–40 ms on the main thread with a
+    // few thousand works, landing while a page was opening. The store's songs are kept under the folded titles they
+    // answer to; a card looks its own names up and only those few go through the exact test.
+    @ObservationIgnored private var songIndex: (revision: Int, count: Int, owner: ObjectIdentifier, byKey: [String: [WorkID]])?
+    @ObservationIgnored private var titleKeyMemo: [WorkID: (title: String, keys: [String])] = [:]
+    private static func titleKeys(_ title: String) -> [String] {
+        let shown = SongTitlePresentation(title).title
+        let plain = LeadMatch.norm(shown), simplified = LeadMatch.norm(ScriptFold.simplified(shown))
+        return (plain == simplified ? [plain] : [plain, simplified]).filter { !$0.isEmpty }
+    }
+    /// Every store song whose title could pass `matchesCandidate` for `source` (a superset; the caller still tests).
+    private func appleSongs(titled source: Work, catalog: CatalogStore) -> [Work] {
+        // A movement is also matched by its catalogue number, which no title key holds.
+        if source.discovery?.layer == .movement { return catalog.works.values.filter { $0.isSong && $0.appleMusicURL != nil } }
+        if songIndex?.revision != catalog.revision || songIndex?.count != catalog.works.count || songIndex?.owner != ObjectIdentifier(catalog) {
+            var byKey: [String: [WorkID]] = [:]
+            for item in catalog.works.values where item.isSong && item.appleMusicURL != nil {
+                let keys: [String]
+                if let memo = titleKeyMemo[item.id], memo.title == item.title { keys = memo.keys }
+                else { keys = Self.titleKeys(item.title); titleKeyMemo[item.id] = (item.title, keys) }
+                for key in keys { byKey[key, default: []].append(item.id) }
+            }
+            songIndex = (catalog.revision, catalog.works.count, ObjectIdentifier(catalog), byKey)
+        }
+        var seen = Set<WorkID>(), found: [Work] = []
+        for name in [source.title, source.discovery?.canonicalTitle ?? ""] + (source.discovery?.aliases ?? []) where !name.isEmpty {
+            for key in Self.titleKeys(name) {
+                for id in songIndex?.byKey[key] ?? [] where seen.insert(id).inserted {
+                    if let item = catalog.works[id] { found.append(item) }
+                }
+            }
+        }
+        return found
     }
 
     /// The card's credit, or (for a song) the artist number the US store gives that credit:
@@ -115,7 +151,7 @@ final class RecordingVersionsStore {
             guard let self else { return }
             defer { self.tasks[key] = nil }
             do {
-                let ids = try await library.catalog.search(RecordingCatalogMatch.query(for: work), country: library.country,
+                let ids = try await library.catalog.search(RecordingCatalogMatch.query(for: work, country: library.country), country: library.country,
                     kind: .song, persist: false, candidateOnly: true)
                 try Task.checkCancellation()
                 let credited: @MainActor (WorkID, Set<String>) -> Bool = { id, artists in
@@ -184,7 +220,9 @@ final class RecordingVersionsStore {
     static func qualifiesAsRepresentative(_ candidate: Work, source: Work, sourced: Bool = false) -> Bool {
         guard source.isMusicWork, RecordingCatalogMatch.matchesCandidate(candidate, source: source) else { return false }
         let credit = source.discovery?.composer.isEmpty == false ? source.discovery!.composer : source.creator
+        // A duo is one credit (「Simon & Garfunkel」), not two singers.
         let sung = RecordingCatalogMatch.performers(source).contains { ScriptFold.sameCredits(candidate.creator, $0) }
+            || ScriptFold.sameCredits(candidate.creator, source.discovery?.performers ?? "")
         if !sourced && !sung && !ScriptFold.sameCredits(candidate.creator, credit) { return false }
         let derivative = #"(?i)\blive\b|\bremix\b|\bcover\b|\bpiano\b|\bacoustic\b|\barrange(?:ment)?\b|现场|現場|ライブ|混音|翻唱|钢琴|鋼琴|ピアノ|アレンジ"#
         let candidateIsDerived = candidate.title.range(of: derivative, options: .regularExpression) != nil
@@ -203,7 +241,7 @@ final class RecordingVersionsStore {
             work.discovery?.composer.isEmpty == false ? work.discovery!.composer : work.creator,
             work.discovery?.catalogue ?? "", work.discovery?.layer.rawValue ?? work.kind, work.discovery?.edition ?? "",
             (work.discovery?.aliases ?? []).map(LeadMatch.norm).sorted().joined(separator: "|"),
-            "credit-v2"])
+            work.discovery?.performers ?? "", "credit-v3"])
     }
     private func file(_ key: String) -> URL? { directory?.appendingPathComponent(key + ".json") }
     private struct Saved: Codable {

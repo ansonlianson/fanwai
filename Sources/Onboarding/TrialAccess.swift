@@ -197,14 +197,20 @@ import Security
             return true
         case .offline:
             return false
-        case .unsupported, .failed:
-            return await openAccess()
+        case .unsupported:
+            return await openAccess(canAttest: false)
+        case .failed:
+            // An installation upgraded from 0.5.67 still has its registered credential, and it keeps working while
+            // attestation is failing; a new one has none (the relay no longer registers them).
+            return await openAccess(canAttest: true)
         }
     }
 
     /// The 0.5.67 path: the secret reaches Keychain before the first network request, so a lost
     /// reply or reinstall restores the same identity instead of creating a new one.
-    private func openAccess() async -> Bool {
+    /// `canAttest`: this device can register with App Attest and only failed to just now. Then a refusal of the old
+    /// path means "try again", never "update" (0.5.70: this build is the update).
+    private func openAccess(canAttest: Bool = false) async -> Bool {
         let credential = keychain ? Self.openCredential(createIfMissing: true)
             : (token?.hasPrefix(Self.tokenPrefix) == true ? token : (pendingCredential ?? Self.newCredential()))
         guard let credential else { return false }
@@ -212,7 +218,7 @@ import Security
         var prepared = request("/v1/trial/device", body: [:], authorized: false)
         prepared.setValue("Bearer " + credential, forHTTPHeaderField: "Authorization")
         guard let (data, response) = try? await load(prepared) else { return false }
-        if response.statusCode == 426 { updateRequired = true; return false }
+        if response.statusCode == 426 { updateRequired = !canAttest; return false }
         guard response.statusCode == 200,
               let status = try? JSONDecoder().decode(Status.self, from: data), status.unlimited == true,
               Self.safePublicID(status.usageID) != nil else { return false }

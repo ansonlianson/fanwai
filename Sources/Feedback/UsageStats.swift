@@ -12,6 +12,8 @@ import SwiftUI
         case open, lookupStart = "lookup_start", lookupDone = "lookup_done", storyRead = "story_read", workOpen = "work_open"
         case mapOpen = "map_open", mapWalk = "map_walk", share, star, listenElsewhere = "listen_elsewhere", feedback
         case updateSeen = "update_seen"
+        /// 0.5.69 (91): how a 听歌识曲 attempt ended. The relay accepts it since 12-09 (10bf0d38).
+        case recognize
     }
     struct Event: Codable, Sendable, Equatable {
         /// Lets the server drop a batch it already has (0.5.47: a resend after a cut-off reply
@@ -70,6 +72,8 @@ import SwiftUI
         self.sender = sender ?? UsageStats.post
         enabled = defaults.object(forKey: Self.enabledKey) as? Bool ?? true
         file = directory?.appendingPathComponent("queue.json")
+        // What an earlier instance queued for the disk is on it before this one reads.
+        Self.disk.sync {}
         if let file, let data = try? Data(contentsOf: file), let saved = try? Self.decoder.decode(State.self, from: data) { state = saved }
     }
 
@@ -154,10 +158,13 @@ import SwiftUI
         if status == 200, !state.queue.isEmpty { flushSoon(after: 1) }
     }
 
+    /// One at a time and in order, off the main thread (0.5.70): every counted tap used to write the file before the
+    /// tap's own frame could be drawn.
+    private static let disk = DispatchQueue(label: "xyz.fanwai.usage-stats", qos: .utility)
     private func persist() {
-        guard let file else { return }
-        try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
-        if let data = try? Self.encoder.encode(state) {
+        guard let file, let data = try? Self.encoder.encode(state) else { return }
+        Self.disk.async {
+            try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
             try? data.write(to: file, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
         }
     }

@@ -485,6 +485,10 @@ enum RelationShareStyle: String, CaseIterable { case map = "关系图", exhibit 
             UIColor.black.withAlphaComponent(0.20).setFill()
             context.fill(labelRect)
             context.restoreGState()
+            // The spindle hole, as on the stand (0.5.70 (99)).
+            let hole = labelRect.width * 0.047
+            UIColor(white: 0.04, alpha: 1).setFill()
+            context.fillEllipse(in: CGRect(x: labelRect.midX - hole / 2, y: labelRect.midY - hole / 2, width: hole, height: hole))
 
             let sleeveRect = mapWorld(CGRect(origin: ShopWorld.standOrigin, size: CGSize(width: ShopWorld.sleeve, height: ShopWorld.sleeveHeight)))
             context.saveGState()

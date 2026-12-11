@@ -27,10 +27,10 @@ struct StoryTextLinks {
         "tiktok", "youtube", "netflix", "line", "spotify", "apple", "music", "itunes", "twitter", "instagram", "billboard", "oricon",
         "genius", "whosampled", "wikipedia", "nhk", "tbs", "mtv", "radio", "japan", "tv", "cd", "mv", "pv", "op", "ed", "ep", "lp", "dj", "cm"]
 
-    /// Names the reader may open even when the writer did not list them (anson 2026-11-18: n-buna,
-    /// GOING STEADY, MONGOL800, THE BLUE HEARTS were plain text): whatever stands in 《》 or 〈〉, and
-    /// Latin-script names. In Chinese prose a run of Latin words is almost always a proper name;
-    /// the few common format and platform words are left alone.
+    /// Whatever stands in 《》 or 〈〉, and Latin-script names: what used to be underlined although the writer did
+    /// not list it (anson 2026-11-18). Since 0.5.70 (97) it is not underlined any more (anson 12-10 「这里有很多下划线
+    /// 不合理」, D 「OK」: a studio, a format or a place written in Latin letters opened a search for nothing); kept
+    /// for the tests that read a story's names.
     static func detected(in text: String) -> [String] {
         var out: [String] = [], seen = Set<String>()
         func add(_ value: String) { if seen.insert(value).inserted { out.append(value) } }
@@ -55,7 +55,8 @@ struct StoryTextLinks {
 
     init(story: Story, excludingNames: Set<String> = [], excludingEntities: Set<String> = []) {
         let text = story.title + "\n" + story.body
-        let names = Set(story.entityLinks.keys).union(story.mentions ?? []).union(Self.detected(in: story.body))
+        // Only names the research bound to a card and names the writer listed as people, groups or works.
+        let names = Set(story.entityLinks.keys).union(story.mentions ?? [])
         targets = names.filter { !$0.isEmpty && text.contains($0) && !excludingNames.contains(LeadMatch.norm($0))
             && !excludingEntities.contains(story.entityLinks[$0]?.rawValue ?? "") }.sorted().map {
             Target(name: $0, entityID: story.entityLinks[$0]?.rawValue)

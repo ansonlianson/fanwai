@@ -82,6 +82,7 @@ type FeedbackDiagnostic struct {
 	Facts          int       `json:"facts"`
 	HasStory       bool      `json:"hasStory"`
 }
+
 // FeedbackTrace is what the lookup searched and read (0.5.45): queries, pages, drop reasons.
 type FeedbackTrace struct {
 	Queries            []string       `json:"queries"`
@@ -190,7 +191,10 @@ func sanitizeFeedback(s *FeedbackSubmission) error {
 	if s.SchemaVersion != 1 || !feedbackUUID.MatchString(s.ID) || !feedbackUUID.MatchString(s.InstallationID) || s.Snapshot.CapturedAt.IsZero() || s.SubmittedAt.IsZero() || s.Snapshot.Subject.ID == "" || strings.TrimSpace(s.Snapshot.Subject.Title) == "" {
 		return errors.New("schema")
 	}
-	if len(s.Reasons) > 6 || utf8.RuneCountInString(s.Note) > 500 || len(s.Snapshot.Cards) > 80 || len(s.Snapshot.Page.ReadURLs) > 40 {
+	// The app limits the note to 500 characters as the reader sees them; an emoji is several code points, so the same
+	// note could be over 500 here and was refused for ever, holding back every report queued behind it. It is cut
+	// below instead, by feedbackText, after anything private in it has been taken out.
+	if len(s.Reasons) > 6 || len(s.Snapshot.Cards) > 80 || len(s.Snapshot.Page.ReadURLs) > 40 {
 		return errors.New("size")
 	}
 	seen := map[string]bool{}

@@ -399,7 +399,7 @@ extension RelationMapView {
             let titles = Set(out.map(\.title))
             if let link = links.first(where: { !$0.search && !titles.contains($0.title) }) ?? links.first(where: { !titles.contains($0.title) }) {
                 out.append(.init(id: "link", title: link.search ? "搜" + link.title : link.title,
-                                 symbol: link.search ? "magnifyingglass" : "arrow.up.right.square") { openURL(link.url) })
+                                 symbol: link.search ? "magnifyingglass" : "arrow.up.right.square") { link.open(with: openURL) })
             }
         }
         return out
@@ -407,11 +407,8 @@ extension RelationMapView {
     /// What the work is before who made it, as on its page: 「游戏 · 上海アリス幻樂団」.
     private func identity(_ entity: SeedGraph.Entity) -> String {
         let work = library.catalog.work(library.catalog.canonicalID(for: SeedLibraryBridge.workID(entity.id)))
-        let prefix = ShopNowPage.kindPrefix(entity, work: work)
-        // 「电影 · 2025」 already says what it is: never 「电影 · 电影 · 2025」.
-        let word = prefix.replacingOccurrences(of: " · ", with: "")
-        if !word.isEmpty, entity.subtitle == word || entity.subtitle.hasPrefix(word + " ") { return entity.subtitle }
-        return prefix + entity.subtitle
+        // 「电影 · 2025」 already says what it is: never 「电影 · 电影 · 2025」, never 「剧集 · 」.
+        return ShopNowPage.identityLine(entity, work: work, rest: entity.subtitle)
     }
     /// The opening of the work's own Wikipedia article (free, sourced), for a card with no lead sentence.
     private func introduction(_ entity: SeedGraph.Entity) -> String? {
@@ -699,7 +696,7 @@ extension RelationMapView {
         case "看全部作品": listRoot = entity.id; listMode = true
         case _ where library.playbackPlatform != .apple && action == library.playbackPlatform.searchTitle:
             EntityActions.searchInApp(entity, library: library)
-        default: if let url = destination(action, entity) { openURL(url) }
+        default: if let url = destination(action, entity) { openURL.appFirst(url, name: entity.title) }
         }
     }
     private func menuTitle(_ action: String, _ entity: SeedGraph.Entity) -> String {

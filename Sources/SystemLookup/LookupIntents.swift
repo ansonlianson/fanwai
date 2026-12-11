@@ -26,6 +26,8 @@ struct LookupCurrentSongIntent: AppIntent {
 
 struct FanwaiLookupShortcuts: AppShortcutsProvider {
     static var appShortcuts: [AppShortcut] {
+        AppShortcut(intent: RecognizeSongIntent(), phrases: ["用\(.applicationName)听歌识曲"],
+                    shortTitle: "听歌识曲", systemImageName: "shazam.logo")
         AppShortcut(intent: LookupCurrentSongIntent(), phrases: ["用\(.applicationName)查这首歌"],
                     shortTitle: "查这首歌", systemImageName: "record.circle")
     }

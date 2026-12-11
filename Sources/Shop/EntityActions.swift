@@ -171,7 +171,7 @@ struct EntityActionButtons: View {
         }
         .sheet(item: $browser) { StorySourceBrowser(url: $0.url).ignoresSafeArea() }
     }
-    private func open(_ url: URL) { openURL(url) { if !$0 { failedURL = url; showFailure = true } } }
+    private func open(_ url: URL) { openURL.appFirst(url, name: entity.title) { failedURL = url; showFailure = true } }
 }
 
 /// ☆ in a song's page and in its relation map's top bar: 收藏 the song together with its map

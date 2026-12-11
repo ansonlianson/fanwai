@@ -3,119 +3,238 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>番外：听歌的时候，翻出这首歌背后的故事</title>
-<meta name="description" content="番外是一个 iPhone App。在 Apple Music 放一首歌，它去找这首歌的来历，以及和它有关的电影、动画、游戏、原曲和翻唱。">
-<meta name="theme-color" content="#17130e">
-<meta property="og:title" content="番外">
-<meta property="og:description" content="听歌的时候，翻出这首歌背后的故事。">
-<meta property="og:image" content="https://fanwai.xyz/assets/icon-512.png">
+<title>番外：每首歌都有故事</title>
+<meta name="description" content="放一首歌，番外去翻它的来历：原曲和翻唱，出自哪部动画、电影或游戏，录音时发生过什么。每一段都带着出处。">
+<meta name="theme-color" content="#16110d">
+<meta property="og:title" content="番外：每首歌都有故事">
+<meta property="og:description" content="放一首歌，番外去翻它的来历：原曲和翻唱，出自哪部动画、电影或游戏，录音时发生过什么。每一段都带着出处。">
+<meta property="og:image" content="https://fanwai.xyz/assets/og.jpg">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
 <meta property="og:url" content="https://fanwai.xyz/">
+<meta name="twitter:card" content="summary_large_image">
 <link rel="icon" href="assets/icon-180.png">
 <link rel="apple-touch-icon" href="assets/icon-180.png">
 <link rel="stylesheet" href="site.css">
+<script>document.documentElement.className += ' js';</script>
 </head>
-<body>
-<div class="wall">
-  <header class="wrap top">
-    <a class="mark" href="/"><img src="assets/icon-180.png" alt="" width="36" height="36">番外</a>
-    <nav><a href="/privacy">隐私</a><a href="/support">使用和反馈</a></nav>
-  </header>
-  <div class="wrap stand">
-    <div class="says">
-      <h1>番外</h1>
-      <p class="line">听歌的时候，<br>翻出这首歌背后的故事。</p>
-      <p class="what">在 Apple Music 放一首歌，番外去找它的来历，还有和它有关的电影、动画、游戏、原曲和翻唱。每段故事都带着出处，点开就能看原文。</p>
-      <a class="install" href="#waitlist">申请测试</a>
-      <p class="where">需要 iPhone 和 iOS 27。内测版通过 TestFlight 发放。</p>
-    </div>
-    <figure class="shot">
-      <img src="assets/shot-rydeen.jpg" width="718" height="1560" alt="番外的「此刻」页：架子上是正在播放的《RYDEEN》，下面是它的故事——原曲出自 Yellow Magic Orchestra，后来改编成行进乐版本；再往下是唱片箱里的相关作品。">
-    </figure>
+<body class="home">
+
+<div class="hero" id="top">
+  <div class="scene">
+    <picture class="lamp lamp-off">
+      <source media="(max-width: 719px)" srcset="assets/hero-m-off-780.jpg 780w, assets/hero-m-off.jpg 1170w" sizes="115vw" width="1170" height="2100">
+      <img src="assets/hero-off.jpg" srcset="assets/hero-off-1440.jpg 1440w, assets/hero-off.jpg 2880w" sizes="max(100vw, 1080px)" width="2880" height="1600" alt="" fetchpriority="high">
+    </picture>
+    <picture class="lamp lamp-on">
+      <source media="(max-width: 719px)" srcset="assets/hero-m-on-780.jpg 780w, assets/hero-m-on.jpg 1170w" sizes="115vw" width="1170" height="2100">
+      <img src="assets/hero-on.jpg" srcset="assets/hero-on-1440.jpg 1440w, assets/hero-on.jpg 2880w" sizes="max(100vw, 1080px)" width="2880" height="1600" alt="木板墙上的胡桃木搁板，射灯下立着一台 iPhone，屏幕上是番外的「此刻」页。">
+    </picture>
   </div>
-  <div class="ledge" role="presentation"></div>
+
+  <header class="bar wrap">
+    <a class="mark" href="/"><img src="assets/icon-180.png" alt="" width="30" height="30">番外</a>
+    <nav aria-label="站点">
+      <a class="nav-link" href="/privacy">隐私</a>
+      <a class="nav-link" href="/support">帮助</a>
+      <a class="nav-link" href="https://github.com/ansonlianson/fanwai">GitHub</a>
+      <a class="btn btn-small" href="#waitlist">申请测试</a>
+    </nav>
+  </header>
+
+  <section class="hero-copy wrap" aria-labelledby="hero-title">
+    <div class="hero-text">
+      <h1 id="hero-title">每首歌<br>都有故事</h1>
+      <p class="lede">放一首歌，番外去翻它的来历：原曲和翻唱，出自哪部动画、电影或游戏，录音时发生过什么。每一段都带着出处。</p>
+      <p class="actions"><a class="btn" href="#waitlist">申请测试</a><a class="gh" href="https://github.com/ansonlianson/fanwai" aria-label="GitHub" title="GitHub"><svg viewBox="0 0 16 16" width="22" height="22" aria-hidden="true" focusable="false"><path fill="currentColor" d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg></a></p>
+      <p class="needs">需要 iPhone 和 iOS 27。<br>支持 Apple Music、QQ 音乐和网易云音乐。</p>
+    </div>
+  </section>
 </div>
 
-<main class="wrap">
-  <section>
-    <h2>一首歌能翻出什么</h2>
-    <dl class="finds">
-      <dt>原曲和翻唱</dt>
-      <dd>这首歌改编自哪一首，又被谁翻唱、采样过。</dd>
-      <dt>出自哪部作品</dt>
-      <dd>它是哪部电影、动画或游戏里的歌；如果是改编版，原声带里对应哪一首。</dd>
-      <dt>同一部作品的其他歌</dt>
-      <dd>片头曲旁边，放着同一部的片尾曲和插曲。</dd>
-      <dt>幕后</dt>
-      <dd>谁写的，为什么写，录的时候发生了什么。只收找得到出处的；找不到就空着，不编。</dd>
-    </dl>
-  </section>
-
-  <section>
-    <h2>开始用</h2>
-    <ol class="steps">
-      <li><div><b>申请测试</b><span>在<a href="#waitlist">下面</a>留下称呼和邮箱。通过后，TestFlight 邀请会发到这个邮箱，从邀请里安装番外。</span></div></li>
-      <li><div><b>选你听歌用的 App</b><span>Apple Music 会自动跟着正在播放的歌。QQ 音乐和网易云音乐：在歌曲页点「分享」，复制链接，回到番外粘贴。</span></div></li>
-      <li><div><b>放一首歌</b><span>不用注册，也不用自己配模型。卡片先出来，故事要多等一会儿。想用自己的 DeepSeek 或 OpenAI 密钥，在「设置」→「查歌服务」里选。</span></div></li>
-    </ol>
-  </section>
-
-  <section id="waitlist" class="apply">
-    <h2>申请测试</h2>
-    <p class="lede">番外还在内测。通过后，TestFlight 邀请会发到你留的邮箱。</p>
-    <form id="apply" novalidate>
-      <label for="apply-name">称呼</label>
-      <input id="apply-name" name="name" maxlength="40" autocomplete="nickname" required>
-      <label for="apply-email">邮箱（用来收 TestFlight 邀请）</label>
-      <input id="apply-email" name="email" type="email" maxlength="254" autocomplete="email" inputmode="email" spellcheck="false" required>
-      <fieldset>
-        <legend>平时用什么听歌</legend>
-        <div class="choices">
-          <label><input type="radio" name="platform" value="apple"><span>Apple Music</span></label>
-          <label><input type="radio" name="platform" value="qq"><span>QQ 音乐</span></label>
-          <label><input type="radio" name="platform" value="netease"><span>网易云音乐</span></label>
-          <label><input type="radio" name="platform" value="other"><span>其他</span></label>
-        </div>
-      </fieldset>
-      <label for="apply-note">想说的话（可不填）</label>
-      <textarea id="apply-note" name="note" rows="3" maxlength="300"></textarea>
-      <div class="send"><button class="install" type="submit">申请</button><p id="apply-status" class="status" role="status" aria-live="polite"></p></div>
-    </form>
-    <p id="apply-done" class="done" hidden>收到了。通过后会把 TestFlight 链接发到这个邮箱。</p>
-  </section>
-
-  <section>
-    <h2>资料从哪来</h2>
-    <div class="prose">
-      <p>卡片上的关系来自 Wikidata、维基百科、MusicBrainz 这些公开资料库，以及联网搜索到的网页。故事由模型根据搜到的网页写成；写好后番外拿它和原文核对，对不上的不显示。</p>
-      <p>番外没有账号系统，不放广告，不做统计追踪。你的收藏和浏览记录只在手机上。细节见<a href="/privacy">隐私说明</a>。</p>
-      <p>番外的源码在 <a href="https://github.com/ansonlianson/fanwai">GitHub</a> 上，按 Apache-2.0 许可开放，可以拿去改，也欢迎一起改。</p>
+<main>
+  <section class="wood found case" aria-labelledby="case-title">
+    <div class="wrap">
+      <header class="case-head">
+        <p class="case-song">周杰伦《轨迹》</p>
+        <h2 id="case-title">不会有人。</h2>
+        <p class="case-line">「会不会有人可以明白」唱出来的时候，<br>背景的弦乐悄悄回答。</p>
+      </header>
+      <ul class="trio">
+        <li>
+          <figure>
+            <img class="frame" src="assets/case-hopico.jpg" width="840" height="1159" loading="lazy" alt="HOPICO 节目的两帧画面，字幕是「不会有人 不会有人的那个旋律」「当中的“不会有人”」，弹幕刷着「绝了」「鸡皮疙瘩都起来了」，下面是《寻找周杰伦》的封面和三行「不会有人」。">
+            <figcaption>HOPICO 的节目</figcaption>
+          </figure>
+        </li>
+        <li>
+          <figure>
+            <div class="device"><img src="assets/case-app.jpg" width="603" height="1309" loading="lazy" alt="番外的「此刻」页：《軌跡》的故事写着，副歌前那句「会不会有人可以明白」唱出来的时候，背景的弦乐悄悄反复弹着几个音，像在替这首歌回答：不会有人。"></div>
+            <figcaption>番外里的《轨迹》</figcaption>
+          </figure>
+        </li>
+        <li>
+          <figure>
+            <img class="frame" src="assets/card-guiji.jpg" width="900" height="1200" loading="lazy" alt="番外生成的《軌跡》分享图，摘自 Threads。">
+            <figcaption>番外的分享图</figcaption>
+          </figure>
+        </li>
+      </ul>
+      <div class="case-note">
+        <p>2026 年 12 月 4 日，HOPICO 在节目里讲到了这一处。当晚回听这张专辑，番外给《轨迹》写的故事，说的是同一件事。</p>
+        <p class="case-links"><a class="text-link" href="https://www.bilibili.com/video/BV1tqkpzvEaN/">看 HOPICO 的节目</a><a class="text-link" href="https://t.bilibili.com/1277964585467379713">作者当晚发的动态</a></p>
+      </div>
     </div>
   </section>
+
+  <section class="wood more" aria-labelledby="more-title">
+    <div class="wrap more-inner">
+      <div class="more-head">
+        <h2 id="more-title">翻到过的</h2>
+        <p>都是番外生成的分享图。</p>
+        <p class="rail-nav" hidden><button class="rail-btn" type="button" data-dir="-1" aria-label="上一张">‹</button><button class="rail-btn" type="button" data-dir="1" aria-label="下一张">›</button></p>
+      </div>
+      <ul class="rail" tabindex="0" aria-label="分享图">
+        <!-- 新的分享图：放进 assets/，照下面的样子加一项 -->
+        <li><img src="assets/card-waigong.jpg" width="900" height="1200" loading="lazy" alt="《來自外公的一封信》分享图：他说外公是一个豁达乐观的人，小时候明确规范了对自己的称呼，叫外公一点都不洋气，你直接喊我名字。这句话后来落进歌里，就成了那一串称呼：你要叫我杰克，你要叫我皮特。摘自北京文艺网。"></li>
+        <li><img src="assets/card-xuehua.jpg" width="900" height="1200" loading="lazy" alt="《雪の華》分享图：中岛美嘉说得很直接，要让大家感动，用自己都不认可的嗓音和唱法是不行的，一首自己都觉得没唱尽的歌，不可能打动人。摘自スポーツ報知。"></li>
+      </ul>
+    </div>
+  </section>
+
+  <section class="paper inside" aria-labelledby="inside-title">
+    <div class="wrap">
+      <h2 id="inside-title">在番外里</h2>
+      <ul class="phones">
+        <li>
+          <figure>
+            <div class="device"><img src="assets/screen-now.jpg" width="603" height="1311" loading="lazy" alt="「此刻」页：架子上立着正在放的《in the pool》，下面是它的故事和唱片箱。"></div>
+            <figcaption><b>此刻</b>正在放的歌立在架子上，下面是它的故事，再往下是唱片箱里的相关作品。</figcaption>
+          </figure>
+        </li>
+        <li>
+          <figure>
+            <div class="device"><img src="assets/screen-wall.jpg" width="603" height="1311" loading="lazy" alt="「唱片墙」页：一面木墙上挂满唱片封面。"></div>
+            <figcaption><b>唱片墙</b>听过的、收藏的，都挂在墙上。</figcaption>
+          </figure>
+        </li>
+        <li>
+          <figure>
+            <div class="device"><img src="assets/screen-clue.jpg" width="603" height="1311" loading="lazy" alt="「线索」页：《in the pool》配乐出自《电锯人 蕾塞篇》，收录于《summer’s end》，作曲牛尾宪辅。"></div>
+            <figcaption><b>线索</b>从一首歌往下翻：原曲、出处、同一部作品的其他歌。</figcaption>
+          </figure>
+        </li>
+      </ul>
+    </div>
+  </section>
+
+  <section class="paper how" aria-labelledby="how-title">
+    <div class="wrap">
+      <h2 id="how-title">怎么查的</h2>
+      <div class="pairs">
+        <div><h3>先查公开资料</h3><p>Wikidata、MusicBrainz、维基百科能确定的关系，直接用。</p></div>
+        <div><h3>再让大模型联网找</h3><p>写出来的每一句，都拿它引用的原文核对，对不上的不显示。找不到就空着，不编。</p></div>
+        <div><h3>免费，也可以用自己的</h3><p>每台设备每天有免费额度。想多查，或者换成 GPT，在「设置」里填自己的 DeepSeek 或 OpenAI 密钥。</p></div>
+        <div><h3>没有账号，不放广告</h3><p>收藏和浏览记录只在你的手机上。细节见<a href="/privacy">隐私说明</a>。</p></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="paper start" aria-labelledby="start-title">
+    <div class="wrap">
+      <h2 id="start-title">怎么开始</h2>
+      <ol class="steps">
+        <li><h3>申请测试</h3><p>在<a href="#waitlist">下面</a>留下称呼和邮箱。通过后，TestFlight 邀请会发到这个邮箱。</p></li>
+        <li><h3>选你听歌用的 App</h3><p>Apple Music 会自动跟着正在播放的歌。QQ 音乐和网易云音乐在歌曲页点「分享」，复制链接，回到番外粘贴。</p></li>
+        <li><h3>放一首歌</h3><p>卡片先出来，故事要多等一会儿。</p></li>
+      </ol>
+    </div>
+  </section>
+
+  <div class="wood tail">
+    <section class="open wrap" aria-label="开源">
+      <p>番外的源码在 GitHub 上，<span class="nw">按 Apache-2.0 许可开放。</span><br>修 bug、调界面、加功能，都欢迎。</p>
+      <a class="btn btn-line" href="https://github.com/ansonlianson/fanwai">去 GitHub</a>
+    </section>
+
+    <section id="waitlist" class="apply" aria-labelledby="apply-title">
+      <div class="sheet">
+        <h2 id="apply-title">申请测试</h2>
+        <p class="lede">番外还在内测。留下称呼和邮箱，<br>通过后会把 TestFlight 邀请发到这个邮箱。</p>
+        <form id="apply" novalidate>
+          <label for="apply-name">称呼</label>
+          <input id="apply-name" name="name" maxlength="40" autocomplete="nickname" required>
+          <label for="apply-email">邮箱（用来收 TestFlight 邀请）</label>
+          <input id="apply-email" name="email" type="email" maxlength="254" autocomplete="email" inputmode="email" spellcheck="false" required>
+          <fieldset>
+            <legend>平时用什么听歌</legend>
+            <div class="choices">
+              <label><input type="radio" name="platform" value="apple"><span>Apple Music</span></label>
+              <label><input type="radio" name="platform" value="qq"><span>QQ 音乐</span></label>
+              <label><input type="radio" name="platform" value="netease"><span>网易云音乐</span></label>
+              <label><input type="radio" name="platform" value="other"><span>其他</span></label>
+            </div>
+          </fieldset>
+          <label for="apply-source">从哪里知道番外</label>
+          <input id="apply-source" name="source" maxlength="40" autocomplete="off" placeholder="比如小红书、即刻、朋友推荐" required>
+          <label for="apply-note">想说的话（可不填）</label>
+          <textarea id="apply-note" name="note" rows="3" maxlength="300"></textarea>
+          <p class="status">定向测试会按申请邮箱汇总 TestFlight 使用次数和反馈，供作者改进体验和联系访谈。<a href="/privacy">隐私说明</a></p>
+          <div class="send"><button class="btn" type="submit">申请</button><p id="apply-status" class="status" role="status" aria-live="polite"></p></div>
+        </form>
+        <p id="apply-done" class="done" hidden>收到了。通过后会把 TestFlight 链接发到这个邮箱。</p>
+      </div>
+    </section>
+
+    <footer class="foot wrap">
+      <p>番外 © 2026 anson</p>
+      <nav aria-label="页脚"><a href="/privacy">隐私说明</a><a href="/support">使用和反馈</a><a href="https://github.com/ansonlianson/fanwai">GitHub</a></nav>
+    </footer>
+  </div>
 </main>
 
-<footer>
-  <div class="wrap"><a href="/privacy">隐私说明</a><a href="/support">使用和反馈</a><a href="https://fanwai.xyz/support">支持页</a><span>番外 2026</span></div>
-</footer>
 <script>
+// The shop lamp: the dark plate shows first, the lit one fades in once it has loaded. Reduced motion (or ?static) lights it at once.
+(function () {
+  var hero = document.querySelector('.hero'), lit = hero.querySelector('.lamp-on img');
+  var still = /[?&]static\b/.test(location.search) || (window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches);
+  function on() { hero.classList.add(still ? 'lit-now' : 'lit'); }
+  if (lit.complete && lit.naturalWidth) { still ? on() : requestAnimationFrame(function () { requestAnimationFrame(on); }); }
+  else { lit.addEventListener('load', on, { once: true }); }
+})();
 // 申请测试: one POST to the relay. Errors say what went wrong; nothing else leaves the page.
+// It carries where the person heard of 番外 (in their own words) and the link they arrived by: a
+// ?from= tag on the link (or utm_source), else the site they came from, kept for this visit in
+// sessionStorage.
 (function () {
   var form = document.getElementById('apply'), status = document.getElementById('apply-status');
   var nameField = document.getElementById('apply-name'), emailField = document.getElementById('apply-email'), noteField = document.getElementById('apply-note');
+  var sourceField = document.getElementById('apply-source');
   var button = form.querySelector('button');
+  function clean(v) { return String(v || '').replace(/[^A-Za-z0-9._:\/-]/g, '').slice(0, 80); }
+  var ref = '';
+  try {
+    var query = new URLSearchParams(location.search), tag = clean(query.get('from') || query.get('ref') || query.get('utm_source'));
+    var site = '';
+    if (document.referrer) { site = clean(new URL(document.referrer).hostname); if (/(^|\.)fanwai\.xyz$/.test(site)) site = ''; }
+    ref = tag || clean(sessionStorage.getItem('fanwai-ref')) || site;
+    if (ref) sessionStorage.setItem('fanwai-ref', ref);
+  } catch (e) {}
   function say(text) { status.textContent = text; }
   form.addEventListener('submit', function (event) {
     event.preventDefault();
     var name = nameField.value.trim(), email = emailField.value.trim(), note = noteField.value.trim();
-    var picked = form.querySelector('input[name="platform"]:checked');
+    var picked = form.querySelector('input[name="platform"]:checked'), source = sourceField.value.trim();
     if (!name) { say('请填称呼'); nameField.focus(); return; }
     if (!/^[^\s@<>()",;:]+@[^\s@<>()",;:]+\.[^\s@<>()",;:]{2,}$/.test(email)) { say('邮箱格式不对'); emailField.focus(); return; }
     if (!picked) { say('请选平时用什么听歌'); return; }
+    if (!source) { say('请写一下从哪里知道番外'); sourceField.focus(); return; }
     button.disabled = true;
     say('正在提交…');
     fetch('https://api.fanwai.xyz/v1/waitlist', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ name: name, email: email, platform: picked.value, note: note })
+      body: JSON.stringify({ name: name, email: email, platform: picked.value, note: note, source: source, ref: ref })
     }).then(function (res) {
       if (res.ok) {
         form.hidden = true;
@@ -132,6 +251,19 @@
       say('没连上服务器，请稍后再试');
     }).then(function () { button.disabled = false; });
   });
+})();
+</script>
+<script>
+(function () {
+  var rail = document.querySelector('.rail'), nav = document.querySelector('.rail-nav');
+  if (!rail || !nav) return;
+  function check() { nav.hidden = rail.scrollWidth <= rail.clientWidth + 4; }
+  nav.addEventListener('click', function (e) {
+    var b = e.target.closest('.rail-btn'); if (!b) return;
+    var item = rail.querySelector('li'); var step = item ? item.getBoundingClientRect().width + 24 : rail.clientWidth * 0.8;
+    rail.scrollBy({ left: step * Number(b.dataset.dir), behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+  });
+  addEventListener('resize', check); addEventListener('load', check); check();
 })();
 </script>
 </body>

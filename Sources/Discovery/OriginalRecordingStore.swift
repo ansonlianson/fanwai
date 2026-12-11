@@ -30,7 +30,9 @@ import Foundation
 
     func schedule(_ subject: LeadSubject, library: Library, sourceURL: String?,
                   installed: @escaping @MainActor (CatalogSnapshot) -> Void) {
-        guard subject.kind == .song, RecordingVersion.isFirstTake(subject.title),
+        // A FIRST TAKE, and since 0.5.70 (99) any recording whose title names its version (「非線形ジェニアック syphonic ver.」,
+        // anson 12-10 「没有发现到…原曲」), looks for the recording it is a version of.
+        guard subject.kind == .song, RecordingVersion.isFirstTake(subject.title) || RecordingVersion.namedVersion(subject.title) != nil,
               tasks[subject.id] == nil, tasks.count < 2 else { return }
         let root = library.catalog.canonicalID(for: SeedLibraryBridge.workID(subject.id))
         if library.catalog.relations(touching: root).contains(where: {

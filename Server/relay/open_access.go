@@ -9,7 +9,9 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -99,6 +101,12 @@ func (r *Relay) installAccess(w http.ResponseWriter, q *http.Request) {
 	// 0.5.68 goes out: installations already registered go on, new ones need the new version.
 	if cfg.LegacyRegClosed {
 		r.mu.Unlock()
+		if clientBuild(q) >= firstAttestBuild {
+			// 0.5.68 and later register with App Attest and come here only when that failed for a moment. They are
+			// up to date: 「请从 TestFlight 更新番外」 would leave them stuck; a retry is the answer (0.5.70).
+			fail(w, 503, "attest_retry", "服务连接尚未完成，请重试")
+			return
+		}
 		errUpdateRequired.write(w)
 		return
 	}
@@ -568,4 +576,20 @@ func (r *Relay) openAdmin(mux *http.ServeMux) {
 			"balanceCNY": balance, "balanceCheckedAt": checkedAt, "weekSpentCNY": r.weekSpent(),
 			"note": fmt.Sprintf("费用为估算；在途预留 %d 个调用，超时及重启的不确定费用保守计入。", len(r.state.Reservations))})
 	})
+}
+
+// The first build that registers with App Attest: 0.5.68 (89).
+const firstAttestBuild = 89
+
+// iOS's own User-Agent for the app's requests: "<name>/<build> CFNetwork/<version> Darwin/<version>".
+var userAgentBuild = regexp.MustCompile(`^[^/\s]+/(\d+) CFNetwork/`)
+
+// clientBuild is the build number of the app that sent q, or 0 when the User-Agent does not say.
+func clientBuild(q *http.Request) int {
+	m := userAgentBuild.FindStringSubmatch(q.Header.Get("User-Agent"))
+	if m == nil {
+		return 0
+	}
+	n, _ := strconv.Atoi(m[1])
+	return n
 }

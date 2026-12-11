@@ -24,7 +24,7 @@ struct OriginalRecordingLookup: Sendable {
         guard !sources.isEmpty, !Task.isCancelled else { return result }
         do {
             result.catalogRequests = 1
-            let name = RecordingVersion.searchTitle(topic.title)
+            let name = RecordingVersion.baseTitle(topic.title)
             let response: CatalogResponse
             if let service = catalog as? ITunesCatalogService {
                 response = try await service.searchCandidates(name, country: country, kind: .song)
@@ -52,7 +52,8 @@ struct OriginalRecordingLookup: Sendable {
             edges.append(.init(from: root, to: record.id,
                 predicate: .coverOf,
                 label: proof.selfPerformance ? "原版录音" : "原曲",
-                inverseLabel: proof.selfPerformance ? "现场版本" : "翻唱版本",
+                // Its own other recording is a live one only when this one is (0.5.70 (99): orchestral, TV size… are versions).
+                inverseLabel: proof.selfPerformance ? (RecordingVersion.isLive(topic.title) ? "现场版本" : "其他版本") : "翻唱版本",
                 source: .init(title: "原版出处", detail: proof.quote, url: proof.source.url,
                               evidenceQuote: proof.quote), researchRoot: root))
             result.snapshot = .init(works: response.snapshot.works.filter { keep.contains($0.id) }, relations: edges)
@@ -62,7 +63,7 @@ struct OriginalRecordingLookup: Sendable {
 
     struct Proof: Sendable { let source: ResearchSource; let quote: String; let selfPerformance: Bool }
     static func proof(candidate: Work, topic: ResearchTopic, sources: [ResearchSource]) -> Proof? {
-        let song = RecordingVersion.searchTitle(topic.title)
+        let song = RecordingVersion.baseTitle(topic.title)
         let artist = ResearchMaterials.normalized(candidate.creator)
         guard !artist.isEmpty else { return nil }
         let sameArtist = DiscoveryRecordingIdentity.sameCredits(candidate.creator, topic.creator)
@@ -126,7 +127,7 @@ struct OriginalRecordingLookup: Sendable {
         let requests = await transport.audit().0.count
         guard let (data, finalURL) = page, let html = StorySourceDocument.decode(data),
               let document = try? StorySourceDocument.parse(html: html, url: finalURL,
-                names: [RecordingVersion.searchTitle(topic.title)], neighbors: [], pageAnchored: true),
+                names: [RecordingVersion.baseTitle(topic.title)], neighbors: [], pageAnchored: true),
               !document.restricted else { return ([], requests) }
         return ([.init(id: "O1", url: finalURL.absoluteString, title: document.title,
                        publisher: finalURL.host ?? "", text: String(document.paragraphs.map(\.text).joined(separator: "\n").prefix(24_000)), purposes: [.lineage])], requests)

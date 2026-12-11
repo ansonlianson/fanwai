@@ -534,30 +534,52 @@ enum LeadArtwork {
     /// A song card that found no exact catalogue recording still shows that song's cover when
     /// Apple lists the same title by the same artist (STEP1-RESULTS: 23 of 33 imageless cards
     /// were songs). It supplies the picture only; the card's identity is not changed.
-    static func songCover(names: [String], creator: String, countries: [String]) async -> String? {
+    /// 0.5.70 (96), anson 12-10 「关联作品缺图」: a credit written with two names (「アンディ・ラウ（劉徳華）」) is
+    /// searched under one and matched under either; a song Apple does not list takes 网易云's cover for the same
+    /// title by the same artist (Rainy Blue, Don't You Know Your Love).
+    static func songCover(names: [String], creator: String, countries: [String], netease: Bool = true) async -> String? {
         guard !creator.trimmingCharacters(in: .whitespaces).isEmpty else { return nil }
         for name in names.prefix(2) where !name.isEmpty {
             for country in storeOrder(name + creator, countries) {
+                let credit = ScriptFold.searchCredit(creator, country: country)
                 var parts = URLComponents(string: "https://itunes.apple.com/search")!
-                parts.queryItems = [.init(name: "term", value: name + " " + creator), .init(name: "country", value: country),
+                parts.queryItems = [.init(name: "term", value: name + " " + credit), .init(name: "country", value: country),
                                     .init(name: "media", value: "music"), .init(name: "entity", value: "song"), .init(name: "limit", value: "8")]
                 guard let url = parts.url, let payload = await json(url) as? [String: Any],
                       let results = payload["results"] as? [[String: Any]] else { continue }
                 let wanted = Set(DatabaseTitleKeys.keys(name).map(LeadMatch.norm).filter { !$0.isEmpty })
-                func artists(_ value: String) -> [String] {
-                    value.replacingOccurrences(of: #"(?i)\s+(?:feat\.?|ft\.?|featuring|with)\s+"#, with: ",", options: .regularExpression)
-                        .components(separatedBy: CharacterSet(charactersIn: ",，、/／&＆;；")).map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
-                }
                 for result in results {
                     guard let title = result["trackName"] as? String, let artist = result["artistName"] as? String,
                           !wanted.isDisjoint(with: DatabaseTitleKeys.keys(title).map(LeadMatch.norm)),
-                          artists(artist).contains(where: { a in artists(creator).contains { LeadMatch.same(a, $0, loose: false) } }),
+                          sameArtist(artist, creator),
                           let art = result["artworkUrl100"] as? String else { continue }
                     return art.replacingOccurrences(of: "100x100bb", with: "600x600bb")
                 }
             }
         }
-        return nil
+        return netease ? await neteaseCover(names: names, creator: creator) : nil
+    }
+    /// Whether a store's artist line credits the card's creator: any one of its artists, under any of the
+    /// creator's names, in any script (劉德華 = 刘德华 = 劉徳華).
+    nonisolated static func sameArtist(_ listed: String, _ creator: String) -> Bool {
+        func artists(_ value: String) -> [String] {
+            value.replacingOccurrences(of: #"(?i)\s+(?:feat\.?|ft\.?|featuring|with)\s+"#, with: ",", options: .regularExpression)
+                .components(separatedBy: CharacterSet(charactersIn: ",，、/／&＆;；")).map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+        }
+        let wanted = artists(creator)
+        return artists(listed).contains { a in wanted.contains { LeadMatch.same(a, $0, loose: false) || ScriptFold.sameCredits(a, $0) } }
+    }
+    /// 网易云's cover for the same title by the same artist: one search, under the artist's own-script name when the
+    /// credit gives two (林佳儀, not ニサ・リン).
+    static func neteaseCover(names: [String], creator: String) async -> String? {
+        guard let name = names.first(where: { !$0.isEmpty }), !Task.isCancelled else { return nil }
+        let wanted = Set(DatabaseTitleKeys.keys(name).map(LeadMatch.norm).filter { !$0.isEmpty })
+        let aliases = ScriptFold.creditAliases(creator), credit = aliases.count > 2 ? aliases[2] : creator
+        guard let rows = try? await DomesticMusicCatalog.shared.search(name + " " + credit, platform: .netease) else { return nil }
+        return rows.first { row in
+            !wanted.isDisjoint(with: DatabaseTitleKeys.keys(row.title).map(LeadMatch.norm))
+                && row.artists.contains { sameArtist($0, creator) } && row.artwork.hasPrefix("https://")
+        }?.artwork
     }
 
     /// anson 12-02 「Aubrey」: asking the reader's own store first spent up to three requests on
@@ -703,11 +725,22 @@ final class LeadResearch {
         return LeadResearch(usageLedger: .shared)
     }()
     struct BrowseContext: Sendable { let rootID: String; let parentID: String }
-    private(set) var reports: [String: LeadReport] = [:]
+    private(set) var reports: [String: LeadReport] = [:] { didSet { reportStamp &+= 1 } }
+    /// Counts every change to `reports` / `known`: what the page-level answers below were worked out from (0.5.70).
+    @ObservationIgnored private var reportStamp = 0
+    @ObservationIgnored private var knownStamp = 0
+    private struct PageStamp: Equatable { let catalog: Int, reports: Int, known: Int }
+    @ObservationIgnored private var navigationMemo: [String: (stamp: PageStamp, leads: [Lead])] = [:]
+    @ObservationIgnored private var storyMemo: [String: (stamp: PageStamp, story: Story?)] = [:]
+    /// Reads what the uncached work reads, so a view asking still follows the catalogue and the reports.
+    private func pageStamp(_ library: Library) -> PageStamp {
+        _ = reports.count
+        return PageStamp(catalog: library.catalog.revision, reports: reportStamp, known: knownStamp)
+    }
     private(set) var states: [String: LeadState] = [:]
     let jobs: DiscoveryJobs
     @ObservationIgnored private var tasks: [String: Task<Void, Never>] = [:]
-    @ObservationIgnored private var known: [String: Lead] = [:]
+    @ObservationIgnored private var known: [String: Lead] = [:] { didSet { knownStamp &+= 1 } }
     @ObservationIgnored private let client = LeadResearchClient()
     @ObservationIgnored private let modelSettings: StoryModelSettings
     @ObservationIgnored private let originals: OriginalRecordingStore
@@ -736,6 +769,7 @@ final class LeadResearch {
         self.usageLedger = usageLedger
         self.databaseOperation = databaseOperation
         self.evidenceCache = evidenceCache
+        evidenceCache.warm()
         self.diagnostics = diagnostics
         self.processedDirectory = processedDirectory
         self.metadataRefinement = metadataRefinement
@@ -756,6 +790,11 @@ final class LeadResearch {
     }
     /// A partial projection retained after cancellation or a disk failure is
     /// readable, but cannot be advertised as a completed saved lookup.
+    func savedStoryExists(_ id: String, library: Library) -> Bool {
+        if hasAcceptedReport(id), reports[id]?.story != nil { return true }
+        guard let subject = subject(id, library: library), let stored = read(subject) else { return false }
+        return stored.contextOnly != true && stored.story != nil
+    }
     func hasAcceptedReport(_ id: String) -> Bool {
         guard let report = reports[id], report.contextOnly != true else { return false }
         if let job = jobs.values[id] { return job.phase == .done }
@@ -832,7 +871,17 @@ final class LeadResearch {
             return names.insert([$0.kind.rawValue, LeadMatch.norm($0.original), LeadMatch.norm($0.creator), $0.identity?.edition ?? ""].joined(separator: "|")).inserted
         } ?? []
     }
+    /// The cards of a page. Several views ask on every pass (the crate, the story's names, the toolbar), and the
+    /// answer is a walk over the page's relations: worked out once per state of the catalogue and the reports (0.5.70).
     func navigationLeads(_ id: String, library: Library) -> [Lead] {
+        let stamp = pageStamp(library)
+        if let hit = navigationMemo[id], hit.stamp == stamp { return hit.leads }
+        let leads = computeNavigationLeads(id, library: library)
+        if navigationMemo.count > 48 { navigationMemo.removeAll(keepingCapacity: true) }
+        navigationMemo[id] = (stamp, leads)
+        return leads
+    }
+    private func computeNavigationLeads(_ id: String, library: Library) -> [Lead] {
         let projected = DiscoveryNavigation.leads(from: id, catalog: library.catalog, known: known,
             provider: nil)
         var result = !projected.isEmpty ? projected
@@ -857,6 +906,14 @@ final class LeadResearch {
     /// the story then opens the same card the crate and map offer. The current work
     /// binds to itself (shown as plain text) rather than to a second provisional ID.
     func story(for id: String, library: Library) -> Story? {
+        let stamp = pageStamp(library)
+        if let hit = storyMemo[id], hit.stamp == stamp { return hit.story }
+        let story = computeStory(for: id, library: library)
+        if storyMemo.count > 48 { storyMemo.removeAll(keepingCapacity: true) }
+        storyMemo[id] = (stamp, story)
+        return story
+    }
+    private func computeStory(for id: String, library: Library) -> Story? {
         let catalog = library.catalog
         let root = catalog.canonicalID(for: SeedLibraryBridge.workID(id))
         let work = catalog.work(root)
@@ -995,7 +1052,7 @@ final class LeadResearch {
             let known = Array(library.catalog.works.values)
             let result: DatabaseDiscoveryResult
             if let databaseOperation { result = await databaseOperation(work, known, { _ in }) }
-            else { result = await DatabaseDiscovery.shared.resolve(work, known: known) }
+            else { result = await DatabaseDiscovery.shared.resolve(work, known: known, includeLate: false) }
             guard !Task.isCancelled else { return }
             databaseResults[key] = result
             if !result.snapshot.works.isEmpty || !result.snapshot.relations.isEmpty { try? library.catalog.merge(result.snapshot) }
@@ -1061,8 +1118,9 @@ final class LeadResearch {
             }
             enum Found: Sendable { case song(WorkID, String?), posters([(WorkID, String)]) }
             await withTaskGroup(of: Found.self) { group in
-                for item in wanted where item.kind == .song {
-                    group.addTask { .song(item.id, await LeadArtwork.songCover(names: item.names, creator: item.creator, countries: stores)) }
+                // 网易云's covers stand in for the first few cards only: its requests are shared with the page's own lookups.
+                for (index, item) in wanted.filter({ $0.kind == .song }).enumerated() {
+                    group.addTask { .song(item.id, await LeadArtwork.songCover(names: item.names, creator: item.creator, countries: stores, netease: index < 4)) }
                 }
                 // Douban answers a burst of lookups with empty lists: its cards go one at a time.
                 let screen = wanted.filter { $0.kind != .song }
@@ -1197,11 +1255,22 @@ final class LeadResearch {
             if states[subject.id] == nil { states[subject.id] = reports[subject.id] == nil ? .empty : .ready }
             return
         }
-        if !force, !recovery, reports[subject.id] != nil, previousJob?.failure?.budgetPaused != true { return }
+        // 0.5.70: a lookup that failed before any request went out (番外's service could not be used then) left the
+        // database's cards as this page's report; that report must not stand in for a lookup on the next visit.
+        let neverAsked = previousJob?.phase == .failed && previousJob?.requestSent == false
+        if !force, !recovery, !neverAsked, reports[subject.id] != nil, previousJob?.failure?.budgetPaused != true { return }
         if let running = tasks[subject.id] { await running.value; return }
         // Anonymous counts: a lookup the reader is looking at (not a card prefetched or a map follow).
         let counted = !cardsOnly && context == nil
-        if counted { UsageStats.shared.record(.lookupStart, ["kind": subject.kind.rawValue, "force": force ? "1" : "0"]) }
+        if counted {
+            var props = ["kind": subject.kind.rawValue, "force": force ? "1" : "0"]
+            // What a 重查 replaces (AUDIT-1210 ⑧): whether the page had a story, and how many cards. Still no song.
+            if force {
+                props["before"] = story(for: subject.id, library: library) != nil ? "story" : "none"
+                props["cards"] = String(min(navigationLeads(subject.id, library: library).count, 20))
+            }
+            UsageStats.shared.record(.lookupStart, props)
+        }
         let countedStart = Date()
         let task = Task { [weak self] in
             guard let self else { return }
@@ -1351,7 +1420,13 @@ final class LeadResearch {
             else if database.snapshot.relations.contains(where: { $0.from == root && $0.predicate == .inAlbum && $0.to == edge.from }) { other = edge.to }
             else { continue }
             guard let work = works[other] ?? catalog.works[other], screens.contains(work.kind), seen.insert(LeadMatch.norm(work.title)).inserted else { continue }
+            // Its other names too (a Chinese title a hint may use), so the same work is not read twice.
+            for alias in work.discovery?.aliases ?? [] { seen.insert(LeadMatch.norm(alias)) }
             hints.works.append(.init(name: work.title, qid: work.knowledgeID, known: true))
+        }
+        // Named by one source only (0.5.70: 网易云's encyclopedia): an article to read, used only if it names the song.
+        for name in database.workHints ?? [] where seen.insert(LeadMatch.norm(name)).inserted {
+            hints.works.append(.init(name: name, qid: nil, known: nil))
         }
         return hints
     }
@@ -1406,6 +1481,17 @@ final class LeadResearch {
             else { database = await DatabaseDiscovery.shared.resolve(work, known: knownWorks, onPartial: partial) }
             databaseResults[subject.id] = database
             installDatabase(database, subject: subject, library: library, started: started)
+            if modelSettings.configuration() == nil, modelSettings.official, !modelSettings.usesOwnService, !Task.isCancelled {
+                // 0.5.70: this build looks songs up with 番外's own service, and it cannot be used at this moment (no
+                // pass yet after a day away, or the relay out of reach). Nothing was asked, so nothing is filed. It
+                // used to be saved as a finished lookup that found nothing: the page first said 「暂时连不上查找服务」
+                // and then, once the service was back, 「还没有人写过这首歌的来历。」 — for a song never looked up.
+                states[subject.id] = .failed
+                jobs.fail(subject.id, reason: .serviceUnreachable)
+                DiscoveryBackground.shared.finish(subject.id, title: subject.title, summary: "回到番外可以重查", success: false,
+                                                  cause: jobs.values[subject.id]?.failureLine)
+                return
+            }
             if modelSettings.configuration() == nil {
                 do {
                     try Task.checkCancellation()
@@ -1431,10 +1517,11 @@ final class LeadResearch {
                         if jobs.values[subject.id]?.phase != .stopped { jobs.interrupt(subject.id) }
                     } else {
                         states[subject.id] = .failed
-                        jobs.fail(subject.id)
+                        jobs.fail(subject.id, reason: .notSaved)
                     }
                     DiscoveryBackground.shared.finish(subject.id, title: subject.title,
-                        summary: "回到番外可以重查", success: false, interrupted: Task.isCancelled)
+                        summary: "回到番外可以重查", success: false, interrupted: Task.isCancelled,
+                        cause: jobs.values[subject.id]?.failureLine)
                 }
                 return
             }
@@ -1459,7 +1546,8 @@ final class LeadResearch {
             else if !force, diagnostics.suppressesAutomaticQuery(subject, namespace: namespace) {
                 states[subject.id] = .failed
                 jobs.fail(subject.id, reason: previousFailure ?? .network)
-                DiscoveryBackground.shared.finish(subject.id, title: subject.title, summary: "回到番外可以重查", success: false)
+                DiscoveryBackground.shared.finish(subject.id, title: subject.title, summary: "回到番外可以重查", success: false,
+                                                  cause: jobs.values[subject.id]?.failureLine)
                 return
             }
             else if let researchOperation {
@@ -1545,15 +1633,19 @@ final class LeadResearch {
                 return
             }
             states[subject.id] = category == "cancelled" ? (reports[subject.id] == nil ? .empty : .ready) : .failed
-            let reason = DiscoveryJob.Failure.reason(error)
+            var reason = DiscoveryJob.Failure.reason(error)
+            // 400/404/422 from the reader's own service: the model they chose does not take the request.
+            if reason == .server, modelSettings.usesOwnService, let code = DiscoveryJob.Failure.status(of: error), [400, 404, 422].contains(code) {
+                reason = .model
+            }
             if category == "cancelled" {
                 if jobs.values[subject.id]?.phase != .stopped { jobs.interrupt(subject.id) }
-            } else { jobs.fail(subject.id, reason: reason) }
+            } else { jobs.fail(subject.id, reason: reason, status: DiscoveryJob.Failure.status(of: error)) }
             // The reader chose and pays this service: say so when it is out of money or refuses the key.
             let provider = modelSettings.preset?.name ?? ""
             DiscoveryBackground.shared.finish(subject.id, title: subject.title,
-                summary: category == "cancelled" ? "回到番外可以接着查" : reason == .network ? "回到番外可以重查" : reason.line(provider: provider),
-                success: false, interrupted: category == "cancelled")
+                summary: category == "cancelled" ? "回到番外可以接着查" : reason.isProviderSetting ? reason.line(provider: provider) : "回到番外可以重查",
+                success: false, interrupted: category == "cancelled", cause: jobs.values[subject.id]?.failureLine)
             let failurePhase = category == "format" ? (reusedEvidence ? "cache-decode" : "decode") : category == "access" ? "credential" : phase
             recordDiagnostic(category, phase: failurePhase, subject: subject, started: started, reused: reusedEvidence, library: library)
         }

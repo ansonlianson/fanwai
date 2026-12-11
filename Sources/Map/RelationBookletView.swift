@@ -7,7 +7,11 @@ import SwiftUI
 /// leads next. Tapping a row with an arrow pushes that work's page, its cover zooming up from the row; a work
 /// never looked up starts its lookup there. The way you came sits at the top; the walk is shared as one
 /// card. It opens over everything (from the record on 此刻), so the tabs and mini player never change.
-struct RelationBookletView: View {
+struct RelationBookletView: View, @MainActor Equatable {
+    /// A page is its walk; the actions are the root view's own (0.5.70: see RecordWallView).
+    static func == (a: Self, b: Self) -> Bool {
+        a.root == b.root && a.trail == b.trail && a.transition == b.transition && a.isFirst == b.isFirst && a.active == b.active
+    }
     let root: String
     /// The works from `root` to the one this page is about.
     let trail: [String]
@@ -60,6 +64,7 @@ struct RelationBookletView: View {
     static func sleeveID(_ id: String) -> String { "booklet-sleeve:" + id }
 
     var body: some View {
+        let _ = PerfAction.body("RelationBookletView")
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
                 if let entity = entity(focus) { header(entity) }
@@ -97,8 +102,11 @@ struct RelationBookletView: View {
                     .foregroundStyle(CluePaper.accent).frame(height:12)
             }
             Text(entity.title).font(.custom(DesignFonts.editorialName,fixedSize:27)).lineLimit(2)
+                .fixedSize(horizontal: false, vertical: true).layoutPriority(1)
                 .accessibilityIdentifier("booklet-focus-title").padding(.top,7)
-            Text(identity(entity)).font(.system(size:13.5)).foregroundStyle(CluePaper.ink2).padding(.top,5)
+            // One line: a long list of performers ran onto a second and pushed the buttons onto the rule below (anson
+            // 12-10 「错位了两个按钮」).
+            Text(identity(entity)).font(.system(size:13.5)).foregroundStyle(CluePaper.ink2).lineLimit(1).truncationMode(.tail).padding(.top,5)
             HStack(spacing:9) {
                 if let route = playRoute(entity) {
                     Button { play(entity,route) } label: {
@@ -114,7 +122,10 @@ struct RelationBookletView: View {
         }
         .padding(.horizontal,24).padding(.top,26)
         .frame(maxWidth:.infinity, alignment:.leading)
-        .frame(height:trail.count > 1 ? 172 : 156,alignment:.topLeading)
+        // At least the usual height (the rows start in the same place page after page); a two-line title makes it taller
+        // instead of pushing the buttons onto the rule.
+        .padding(.bottom, 14)
+        .frame(minHeight:trail.count > 1 ? 172 : 156,alignment:.topLeading)
     }
 
     // MARK: What it connects to
@@ -149,8 +160,17 @@ struct RelationBookletView: View {
     private func rowView(_ row: Row, _ entity: SeedGraph.Entity) -> some View {
         let dim = ClueObject.size(for:entity)
         return ZStack(alignment: .topLeading) {
-            ClueObject(entity:entity).frame(width:dim.width,height:dim.height)
-                .frame(width:58,height:58).offset(x:24,y:22)
+            Group {
+                // A film, a game, a book… is the crate's photographed object (0.5.70 (99), anson 12-10 「这里电影的封套也是
+                // 老的版本，都换新的标准」); music keeps its cover.
+                if entity.kind.isMusic {
+                    ClueObject(entity:entity).frame(width:dim.width,height:dim.height)
+                } else {
+                    ShopObject(entity: entity, height: Self.fit(entity, width: 58, height: 58), cached: true)
+                        .shadow(color: .black.opacity(0.22), radius: 4, y: 4)
+                }
+            }
+            .frame(width:58,height:58).offset(x:24,y:22)
             VStack(alignment:.leading,spacing:0) {
                 Text(row.label).font(.system(size:11.5,weight:.semibold)).tracking(0.6).foregroundStyle(CluePaper.accent)
                 Text(entity.title).font(.custom(DesignFonts.editorialName,fixedSize:18.5)).lineLimit(1).padding(.top,5)
@@ -211,13 +231,13 @@ struct RelationBookletView: View {
         let title = entity(focus)?.title ?? ""
         VStack(alignment: .leading, spacing: 10) {
             if state == .failed, let job = research.jobs.values[focus] {
-                Text("没查成：" + (job.failure?.line(provider: "") ?? "这次查找中断了"))
+                Text("没查成：" + (job.failureLine ?? "这次查找中断了"))
                     .font(.system(size: 13.5)).foregroundStyle(Booklet.ink2)
                 if job.failure == .personalDailyBudget {
                     Button("联系作者") { utility?.show(.contact) }
                         .font(.system(size: 13.5, weight: .medium)).foregroundStyle(Booklet.brass).buttonStyle(.plain)
                 } else {
-                    Button("再查一次") { lookUp(force: true) }
+                    Button("重查") { lookUp(force: true) }
                         .font(.system(size: 13.5, weight: .medium)).foregroundStyle(Booklet.brass).buttonStyle(.plain)
                         .accessibilityIdentifier("booklet-retry")
                 }
@@ -245,10 +265,15 @@ struct RelationBookletView: View {
     }
     /// What opening a page does (each time it is opened): count it, look its work up if never looked up, keep the walk.
     private func activate() {
-        if trail.count == 1 { UsageStats.shared.record(.mapOpen, ["list": "0"]) }
-        else { UsageStats.shared.record(.mapWalk, ["steps": String(min(trail.count - 1, 20)), "kind": entity(focus)?.kind.rawValue ?? "other"]) }
         lookUp()
+        // The walk is kept at once: 收藏 reopens it and the wall's sticker reads it (its encoding and write are off the
+        // main thread since 0.5.70). Only the visit's count waits until the page has arrived.
         remember()
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(1100))
+            if trail.count == 1 { UsageStats.shared.record(.mapOpen, ["list": "0"]) }
+            else { UsageStats.shared.record(.mapWalk, ["steps": String(min(trail.count - 1, 20)), "kind": entity(focus)?.kind.rawValue ?? "other"]) }
+        }
     }
     private func refresh(animated: Bool) {
         let computed = compute()
@@ -263,7 +288,7 @@ struct RelationBookletView: View {
             model.walk(to: to, from: from, label: Self.label(to, from: from, root: root, dynamic: isDynamic, library: library))
         }
         model.setFocus(focus)
-        store.save(model)
+        store.saveDetached(model)
     }
 
     // MARK: What a page lists
@@ -354,10 +379,7 @@ struct RelationBookletView: View {
         #if DEBUG && targetEnvironment(simulator)
         if WorldReview.enabled, let fixture = ClueReview.entries[entity.id] { return fixture.subtitle }
         #endif
-        let prefix = ShopNowPage.kindPrefix(entity, work: work(entity.id))
-        let word = prefix.replacingOccurrences(of: " · ", with: "")
-        if !word.isEmpty, entity.subtitle == word || entity.subtitle.hasPrefix(word + " ") { return entity.subtitle }
-        return prefix + entity.subtitle
+        return ShopNowPage.identityLine(entity, work: work(entity.id), rest: entity.subtitle)
     }
     /// Artists get their Apple Music photo.
     private func loadPhoto(_ id: String) {

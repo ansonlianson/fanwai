@@ -150,7 +150,7 @@ import UIKit
         }
         XCTAssertEqual(underlined, 1, "a name is marked once")
         XCTAssertEqual(built.blocks.count, 1)
-        XCTAssertNotNil(built.lede)
+        XCTAssertEqual(built.paragraphs.count, 3, "a long press can take any of the three paragraphs")
     }
 
     /// 唱片墙 (anson 12-02): only music is kept.

@@ -14,6 +14,9 @@ struct DatabaseDiscoveryResult: Codable, Sendable {
     var pages: [String] = []
     var firstCardSeconds: Double? = nil
     var seconds: Double = 0
+    /// Screen works a database names for this song without a second source agreeing (0.5.70: 网易云's encyclopedia):
+    /// for the research to look into, never shown as cards.
+    var workHints: [String]? = nil
     static func combine(_ values: [Self]) -> Self {
         var works: [WorkID: Work] = [:], edges: [String: RelationEdge] = [:]
         for value in values {
@@ -22,7 +25,8 @@ struct DatabaseDiscoveryResult: Codable, Sendable {
         }
         return .init(snapshot: .init(works: works.values.sorted { $0.id.rawValue < $1.id.rawValue },
             relations: edges.values.sorted { $0.id < $1.id }), failures: values.flatMap(\.failures),
-            multipleOriginals: values.contains { $0.multipleOriginals }, pages: Array(Set(values.flatMap(\.pages))).sorted())
+            multipleOriginals: values.contains { $0.multipleOriginals }, pages: Array(Set(values.flatMap(\.pages))).sorted(),
+            workHints: { let hints = values.flatMap { $0.workHints ?? [] }; return hints.isEmpty ? nil : Array(NSOrderedSet(array: hints)) as? [String] }())
     }
     /// The model relation call (Call A) may be skipped only when the free
     /// databases already filled the aha slots this song opens (AHA-PLAN §3.2).
@@ -74,8 +78,9 @@ actor DatabaseDiscovery {
     static let shared = DatabaseDiscovery()
     let http: PublicDatabaseHTTP
     let exact: PublicRelationService?
-    init(http: PublicDatabaseHTTP = .shared, exact: PublicRelationService? = .shared) {
-        self.http = http
+    let timeLimit: Duration
+    init(http: PublicDatabaseHTTP = .shared, exact: PublicRelationService? = .shared, timeLimit: Duration = DatabaseDiscovery.budget) {
+        self.http = http; self.timeLimit = timeLimit
         if exact === PublicRelationService.shared && http !== PublicDatabaseHTTP.shared {
             self.exact = PublicRelationService(loader: { req in
                 guard let url = req.url else { throw CatalogError.invalidLink }
@@ -88,16 +93,29 @@ actor DatabaseDiscovery {
     /// The free databases run before the model and used to have no time limit: one site that does not
     /// answer (Wikidata without a VPN) held the whole lookup for half a minute or more (0.5.53).
     nonisolated static let budget: Duration = .seconds(10)
-    func resolve(_ work: Work, known: [Work], onPartial: (@Sendable (DatabaseDiscoveryResult) async -> Void)? = nil) async -> DatabaseDiscoveryResult {
+    /// How much longer the stage waits for 网易云's encyclopedia once every other source has answered (0.5.70).
+    nonisolated static let lateGrace: Duration = .milliseconds(1500)
+    /// `includeLate: false` leaves 网易云's encyclopedia out — the background look-ahead for a page's cards
+    /// (`prefetchRelations`) should not hold Bangumi's one request at a time for a card nobody opened.
+    func resolve(_ work: Work, known: [Work], includeLate: Bool = true,
+                 onPartial: (@Sendable (DatabaseDiscoveryResult) async -> Void)? = nil) async -> DatabaseDiscoveryResult {
         let started = Date()
-        return await withTaskGroup(of: DatabaseDiscoveryResult?.self) { group in
-            var expected = 0
-            group.addTask { await self.isolated("MusicBrainz") { try await self.musicBrainz(work) } }; expected += 1
+        // 0.5.70: each child says what it is. 网易云's encyclopedia is the one source that may still be working when every
+        // other has answered (it asks Bangumi to confirm, one request at a time); the lookup waits for it a moment
+        // longer, never the whole time limit, because the research starts only once this stage is over.
+        enum Child { case source(DatabaseDiscoveryResult), late(DatabaseDiscoveryResult), timeLimit, grace }
+        return await withTaskGroup(of: Child.self) { group in
+            var expected = 0, lateExpected = 0
+            group.addTask { .source(await self.isolated("MusicBrainz") { try await self.musicBrainz(work, singers: includeLate) }) }; expected += 1
             for host in ["vocadb.net", "touhoudb.com"] {
-                group.addTask { await self.isolated(host) { try await self.vocal(work, host: host) } }; expected += 1
+                group.addTask { .source(await self.isolated(host) { try await self.vocal(work, host: host) }) }; expected += 1
             }
-            group.addTask { await self.isolated("Wikidata") { try await self.wikidata(work) } }; expected += 1
-            group.addTask { await self.isolated("Bangumi") { try await self.bangumi(work) } }; expected += 1
+            group.addTask { .source(await self.isolated("Wikidata") { try await self.wikidata(work) }) }; expected += 1
+            group.addTask { .source(await self.isolated("Bangumi") { try await self.bangumi(work) }) }; expected += 1
+            if work.isSong, includeLate {
+                group.addTask { .late(await NeteaseEncyclopedia(http: self.http).resolve(work, known: known)) }
+                lateExpected += 1
+            }
             if let exact, work.catalogTrack != nil || work.knowledgeID != nil || work.bangumiID != nil {
                 expected += 1
                 group.addTask {
@@ -105,16 +123,33 @@ actor DatabaseDiscovery {
                         let result = try await exact.resolve(work, known: known) { value in
                             await onPartial?(Self.withoutVocals(.init(snapshot: value.snapshot, failures: value.failures)))
                         }
-                        return .init(snapshot: result.snapshot, failures: result.failures, pages: result.snapshot.relations.map(\.source.url))
-                    } catch { return .init(failures: ["Wikidata/Bangumi: " + CatalogError.message(error)]) }
+                        return .source(.init(snapshot: result.snapshot, failures: result.failures, pages: result.snapshot.relations.map(\.source.url)))
+                    } catch { return .source(.init(failures: ["Wikidata/Bangumi: " + CatalogError.message(error)])) }
                 }
             }
             // The time limit: whatever has arrived by then is used, the rest is stopped.
-            group.addTask { try? await Task.sleep(for: Self.budget); return nil }
+            let timeLimit = self.timeLimit
+            group.addTask { try? await Task.sleep(for: timeLimit); return .timeLimit }
             var values: [DatabaseDiscoveryResult] = [], first: Double?, timedOut = false
-            for await raw in group {
-                guard let raw else { timedOut = true; group.cancelAll(); break }
-                let value = Self.withoutVocals(raw)
+            var answered = 0, lateAnswered = 0, graceStarted = false, draining = false
+            loop: for await child in group {
+                let value: DatabaseDiscoveryResult
+                switch child {
+                case .timeLimit:
+                    // While draining, the cancelled timer ends at once; the late source is what is waited for.
+                    if draining { continue loop }
+                    timedOut = true; group.cancelAll()
+                    // Stopped, every source returns at once with what it has; the late one's confirmed lines are kept
+                    // (the group waits for its children anyway, so leaving now would save nothing and lose them).
+                    if lateAnswered < lateExpected { draining = true; continue loop }
+                    break loop
+                case .grace:
+                    // Stopped, it returns at once with the lines it confirmed; the rest become hints.
+                    values.append(.init(failures: ["网易云: still checking when the other sources had answered"]))
+                    group.cancelAll(); draining = true; continue loop
+                case .source(let raw): answered += 1; value = Self.withoutVocals(raw)
+                case .late(let raw): lateAnswered += 1; value = Self.withoutVocals(raw)
+                }
                 values.append(value)
                 let destinations = Dictionary(value.snapshot.works.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
                 if first == nil, value.snapshot.relations.contains(where: { edge in
@@ -122,10 +157,16 @@ actor DatabaseDiscovery {
                 }) { first = Date().timeIntervalSince(started) }
                 await onPartial?(value)
                 // Every source has answered: the time limit is not needed any more.
-                if values.count == expected { group.cancelAll(); break }
+                if answered == expected && lateAnswered == lateExpected { group.cancelAll(); break }
+                // Stopped and the late source is back: what the stopped ones still return is not waited for.
+                if draining { if lateAnswered == lateExpected { break }; continue }
+                if answered == expected, !graceStarted {
+                    graceStarted = true
+                    group.addTask { try? await Task.sleep(for: Self.lateGrace); return .grace }
+                }
             }
             var result = DatabaseDiscoveryResult.combine(values)
-            if timedOut { result.failures.append("time limit: \(values.count)/\(expected) sources answered") }
+            if timedOut { result.failures.append("time limit: \(answered + lateAnswered)/\(expected + lateExpected) sources answered") }
             result.firstCardSeconds = first; result.seconds = Date().timeIntervalSince(started)
             return result
         }
@@ -152,7 +193,9 @@ actor DatabaseDiscovery {
     private func mbURL(_ type: String, _ id: String, _ inc: String) -> URL {
         PublicDatabaseHTTP.endpoint("musicbrainz.org", "/ws/2/" + type + "/" + id, ["fmt": "json", "inc": inc])
     }
-    private func musicBrainz(_ work: Work) async throws -> DatabaseDiscoveryResult {
+    /// `singers`: whether a covered work's first singer may be looked up (not in the background look-ahead).
+    private func musicBrainz(_ work: Work, singers: Bool = true) async throws -> DatabaseDiscoveryResult {
+        let started = ContinuousClock.now
         guard work.isSong || work.isMusicWork else { return .init() }
         var result = DatabaseDiscoveryResult(), recordingID = work.publicIdentifiers?.musicBrainz
         if recordingID == nil, let isrc = work.publicIdentifiers?.isrc.flatMap(CatalogIdentityService.validISRC) {
@@ -207,6 +250,12 @@ actor DatabaseDiscovery {
         credits(recording.relations ?? [], origin: work.id, source: recordingPage)
         let performances = (recording.relations ?? []).filter { $0.type == "performance" && $0.work != nil }
         let namedPerformance = performances.contains { $0.attributes?.contains("cover") != true && LeadMatch.same($0.work?.title ?? "", work.title, loose: false) }
+        // Asking who first recorded a work costs one more MusicBrainz request (one a second): one for the covered work and
+        // one for an adaptation at most, none after six seconds of this source, each given 2.5 s (the stage stops at ten
+        // and would lose everything else this source found).
+        var coverLookups = 0, adaptationLookups = 0
+        let performerDeadline = started.advanced(by: .seconds(6))
+        let excluded = work.creator
         for relation in recording.relations ?? [] {
             if let target = relation.recording, UUID(uuidString: target.id) != nil {
                 let mapping: DiscoveryRelation?
@@ -237,13 +286,29 @@ actor DatabaseDiscovery {
             var identity = DiscoveryIdentity(layer: .musicWork, canonicalTitle: composition.title, composer: composers)
             identity.identitySource = page
             identity.aliases = performances.count == 1 ? Array(Set([composition.title, recording.title])).sorted() : [composition.title]
+            // Who sang it (0.5.70 (96)): the store lists the singer, not the writer, so a work this song covers found no
+            // recording to play and no cover (真夏の果実 is 桑田佳祐's; Apple lists サザンオールスターズ). A work this song
+            // performs plays this very recording already; its singer is not assumed (MusicBrainz leaves many covers unmarked).
+            if singers, relation.attributes?.contains("cover") == true, coverLookups < 1, ContinuousClock.now < performerDeadline {
+                coverLookups += 1
+                if let sung = await originalPerformers(composition.id, excluding: excluded) { identity.performers = sung }
+            }
             append(work.id, target: .init(id: id, title: composition.title, creator: composers, kind: "音乐作品", art: "", detail: "", url: page, discovery: identity),
                 relation: relation.attributes?.contains("cover") == true ? .coverOf : .performanceOf, source: recordingPage)
             credits(relations, origin: id, source: page)
             for r in relations where ["arrangement", "based on", "medley"].contains(r.type) {
                 guard let target = r.work, UUID(uuidString: target.id) != nil else { continue }
                 let targetID = WorkID(rawValue: "musicbrainz:work:" + target.id)!
-                let targetWork = Work(id: targetID, title: target.title, creator: "", kind: "音乐作品", art: "", detail: "", url: "https://musicbrainz.org/work/" + target.id)
+                var targetWork = Work(id: targetID, title: target.title, creator: "", kind: "音乐作品", art: "", detail: "", url: "https://musicbrainz.org/work/" + target.id)
+                // An adaptation's other version (每天愛你多一些 for 真夏の果実) names nobody: who sang it, if one more request allows.
+                if singers, ["arrangement", "based on"].contains(r.type), adaptationLookups < 1, ContinuousClock.now < performerDeadline {
+                    adaptationLookups += 1
+                    if let sung = await originalPerformers(target.id, excluding: excluded) {
+                        var known = DiscoveryIdentity(layer: .musicWork, canonicalTitle: target.title, composer: "")
+                        known.performers = sung; known.identitySource = "https://musicbrainz.org/work/" + target.id
+                        targetWork.discovery = known
+                    }
+                }
                 if r.direction != "backward" {
                     works[targetID] = targetWork
                     edges.append(.init(from: targetID, to: id, predicate: r.type == "medley" ? .partOf : .adaptedFrom,
@@ -256,6 +321,45 @@ actor DatabaseDiscovery {
         return result
     }
     private struct MBComposition: Decodable { let relations: [PublicMBRelation]? }
+    /// Who first recorded a composition (see `originalPerformer`), if MusicBrainz answers within 2.5 s.
+    private func originalPerformers(_ workID: String, excluding: String) async -> String? {
+        let url = mbURL("work", workID, "recording-rels+artist-credits")
+        return await withTaskGroup(of: String?.self) { group in
+            group.addTask { await self.performerLookup(url, excluding: excluding) }
+            group.addTask { try? await Task.sleep(for: .milliseconds(2500)); return nil }
+            let first = await group.next() ?? nil
+            group.cancelAll()
+            return first
+        }
+    }
+    private func performerLookup(_ url: URL, excluding: String) async -> String? {
+        guard let detail = try? await object(url), let relations = detail["relations"] as? [[String: Any]] else { return nil }
+        return Self.originalPerformer(relations, excluding: excluding)
+    }
+    /// The artist credited on most of a work's recordings that are not covers, live takes, medleys, karaoke or videos
+    /// (0.5.70 (96), anson 12-10 「真夏の果実…这么著名的歌，AM 肯定有啊」). MusicBrainz credits the writer on the work
+    /// (桑田佳祐), never the band that sang it (サザンオールスターズ); the store lists the band. Many covers are left
+    /// unmarked, so a tie names nobody, and the covering singer (`excluding`) and placeholders never count.
+    nonisolated static func originalPerformer(_ relations: [[String: Any]], excluding: String = "") -> String? {
+        let skip: Set<String> = ["cover", "live", "medley", "partial", "instrumental", "karaoke", "a cappella"]
+        var counts: [String: Int] = [:], order: [String] = []
+        for relation in relations where relation["type"] as? String == "performance" {
+            guard let recording = relation["recording"] as? [String: Any], recording["video"] as? Bool != true else { continue }
+            let attributes = Set((relation["attributes"] as? [String] ?? []).map { $0.lowercased() })
+            guard attributes.isDisjoint(with: skip) else { continue }
+            let names = (recording["artist-credit"] as? [[String: Any]] ?? []).compactMap { $0["name"] as? String }.filter { !$0.isEmpty }
+            guard !names.isEmpty else { continue }
+            let credit = names.joined(separator: "、")
+            let placeholder = ["[unknown]", "[anonymous]", "Various Artists", "[traditional]"].contains { credit.localizedCaseInsensitiveContains($0) }
+            guard !placeholder, excluding.isEmpty || !ScriptFold.sameCredits(credit, excluding) else { continue }
+            if counts[credit] == nil { order.append(credit) }
+            counts[credit, default: 0] += 1
+        }
+        let ranked = order.sorted { counts[$0]! > counts[$1]! }
+        guard let best = ranked.first else { return nil }
+        if ranked.count > 1, counts[ranked[1]] == counts[best] { return nil }
+        return best
+    }
 
     private func vocal(_ work: Work, host: String) async throws -> DatabaseDiscoveryResult {
         guard work.isSong || work.isMusicWork else { return .init() }
@@ -498,6 +602,9 @@ enum DatabaseTitleKeys {
         var keys = [featured]
         let seriesTitle = RecordingVersion.searchTitle(featured)
         if seriesTitle != featured { keys.append(seriesTitle) }
+        // The song a named version is of (「非線形ジェニアック syphonic ver.」 → 「非線形ジェニアック」, 0.5.70 (99)).
+        let base = RecordingVersion.baseTitle(featured)
+        if !keys.contains(base) { keys.append(base) }
         func plain(_ value: String) -> String {
             var current = strip(value, #"^(piano|guitar|orchestra|ピアノ|ギター|オーケストラ)\s*[:：]\s*"#)
             let marks = #"\s*[(（\[【][^)）\]】]*(live|ライブ|現場|现场|remaster|ver\.?|version|バージョン|inst|tv\s*size|edit|再|orchestra|symphon|acoustic|piano|from\s+)[^)）\]】]*[)）\]】]\s*$"#

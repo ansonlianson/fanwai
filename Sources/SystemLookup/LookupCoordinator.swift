@@ -2,12 +2,13 @@ import Foundation
 import Observation
 
 enum LookupEntryError: Error, LocalizedError {
-    case openApp, interrupted, failed, cannotSave
+    case openApp, interrupted, failed(String?), cannotSave
     var errorDescription: String? {
         switch self {
         case .openApp: "请在番外中选择要查的歌。"
         case .interrupted: "查到一半停了，回到番外可以继续。"
-        case .failed: "没连上资料，回到番外可以重查。"
+        // The real cause (AUDIT-1210 ⑥), with what helps: 重查 for a passing failure, nothing more for one 重查 cannot fix.
+        case .failed(let cause): cause ?? "这次没查成，回到番外可以重查。"
         case .cannotSave: "这次记录暂时没有保存到本机。"
         }
     }
@@ -138,7 +139,11 @@ final class LookupCoordinator {
         switch receipt.state {
         case .saved: return
         case .stopped, .interrupted: throw LookupEntryError.interrupted
-        case .running, .failed: throw LookupEntryError.failed
+        case .running, .failed:
+            let job = research.jobs.values[prepared.subject.id]
+            // 「回到番外可以重查」 only where asking again helps and the line does not already say so.
+            let retry = job?.failure.map { !$0.isProviderSetting && ![.personalDailyBudget, .updateRequired].contains($0) } ?? true
+            throw LookupEntryError.failed(job?.failureLine.map { retry && !$0.contains("再查") ? $0 + "，回到番外可以重查。" : $0 + "。" })
         }
     }
     func abandon(_ prepared: Prepared) {
@@ -163,7 +168,7 @@ final class LookupCoordinator {
         } catch LookupEntryError.openApp {
             library.searchPresented = true
         } catch {
-            library.notice = error.localizedDescription
+            library.flash(error.localizedDescription)
         }
     }
     func handle(_ url: URL, library: Library) async {

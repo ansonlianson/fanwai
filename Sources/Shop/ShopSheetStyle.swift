@@ -106,7 +106,7 @@ struct ShopCallingCard: View {
             // Top bar: Catalog label + Genuine Vinyl Record Stamp
             HStack(alignment: .top) {
                 VStack(alignment: .leading, spacing: 6) {
-                    Text("PIANWAI · 店主来信")
+                    Text("FANWAI · 店主来信")
                         .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
                         .tracking(1.1)
                         .foregroundStyle(FanwaiPalette.paperMuted)

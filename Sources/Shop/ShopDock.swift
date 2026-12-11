@@ -32,6 +32,7 @@ struct ShopDock<Player: View>: View {
     }
 
     var body: some View {
+        let _ = PerfAction.body("ShopDock")
         HStack(spacing: 10) {
             player
                 .frame(maxWidth: .infinity)

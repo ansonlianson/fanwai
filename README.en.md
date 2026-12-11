@@ -6,7 +6,7 @@
   <a href="https://fanwai.xyz/#waitlist"><img src="https://img.shields.io/badge/TestFlight-apply-dbcca6?style=flat-square&labelColor=231c14&logo=apple&logoColor=edebe3" alt="TestFlight"></a>
   <img src="https://img.shields.io/badge/iOS-27%2B-dbcca6?style=flat-square&labelColor=231c14&logo=apple&logoColor=edebe3" alt="iOS 27+">
   <img src="https://img.shields.io/badge/Swift-6-dbcca6?style=flat-square&labelColor=231c14&logo=swift&logoColor=edebe3" alt="Swift 6">
-  <a href="CHANGELOG.md"><img src="https://img.shields.io/badge/version-0.5.68%20%2889%29-dbcca6?style=flat-square&labelColor=231c14" alt="0.5.68 (89)"></a>
+  <a href="CHANGELOG.md"><img src="https://img.shields.io/badge/version-0.5.70%20%2899%29-dbcca6?style=flat-square&labelColor=231c14" alt="0.5.70 (99)"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-dbcca6?style=flat-square&labelColor=231c14" alt="license Apache-2.0"></a>
 </p>
 
@@ -28,12 +28,14 @@ Fanwai is in a TestFlight beta. [Apply on fanwai.xyz](https://fanwai.xyz/#waitli
 
 Requires an iPhone with iOS 27. You can also [build it from source](#build-from-source) and use your own DeepSeek or OpenAI key.
 
-## What’s new in 0.5.68
+## What’s new in 0.5.70
 
-- **Use your own key.** In Settings › 查歌服务 (Lookup Service), pick DeepSeek, OpenAI, or any service with the OpenAI Responses API; the key is checked as soon as you paste it.
-- **Settings regrouped** into lookup, playback, privacy and about.
-- **The free lookup service is for the official TestFlight build only.** The server checks Apple App Attest; builds from source use your own key.
-- **The source is now Apache-2.0.** Contributions welcome.
+- **Song recognition.** Tap the button at the top right of Now, in Control Center or on the Action button to identify a song playing nearby; once it is recognised, its story is looked up.
+- **Work pages look like Now.** Films, series, games and books stand on the same shelf; Douban and Wikipedia sit beside the title, and Douban opens in its app when installed.
+- **Names in stories open**: who they are and what the story says about them.
+- **Story text follows the system text size**, and the vinyl has a new material.
+
+Everything else is in the [changelog (Chinese)](CHANGELOG.md).
 
 ## How it works
 
@@ -71,7 +73,7 @@ Issues and pull requests are welcome: bug fixes, interface and motion work, feat
 
 ## Versions
 
-Each public version is a source snapshot of the TestFlight build with the same number, tagged `v<version>-<build>`. Current version: 0.5.68 (89).
+Each public version is a source snapshot of the TestFlight build with the same number, tagged `v<version>-<build>`. Current version: 0.5.70 (99).
 
 ## Feedback
 

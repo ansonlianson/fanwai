@@ -32,21 +32,27 @@ struct PullOutArticle<Header: View, Empty: View>: View {
     private var cardTop: CGFloat { restTitleTop - 20 }
     private var travel: CGFloat { max(1, restTitleTop - expandedTitleTop) }
     @Environment(\.shopReadingWall) private var shopReadingWall
-    private var bodySize: CGFloat { min(28, max(14, preferredBody * (shopReadingWall ? 17.5/16 : 1))) }
+    /// The story's size: 17.5 at the system's default, following the reader's text size within 14…28 as 此刻 always did
+    /// (0.5.70 (98): now the same on every work page, which used to start at 16).
+    private var bodySize: CGFloat { min(28, max(14, preferredBody * 17.5 / 16)) }
 
     var body: some View {
+        let _ = PerfAction.body("PullOutArticle")
         PullOutArticleSurface(reader: reader, origin: cardTop, width: width, height: max(1, height - (expandedTitleTop - 20))) {
             ZStack(alignment: .topLeading) {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 0) {
                         header()
+                        // 0.5.70: what a lookup brings — the story, or the line that says there is none — fades onto the
+                        // page; it used to cut in (anson 11-18: arriving content never pops).
                         if let selected = snapshot {
+                          VStack(alignment: .leading, spacing: 0) {
                             if let scope = selected.scope {
-                                Text(scope).font(.custom("PingFangSC-Medium", fixedSize: 12.5)).tracking(0.5)
-                                    .foregroundStyle(StoryQuoteStyle.brass).frame(height: 16)
+                                Text(scope).font(.custom("PingFangSC-Medium", fixedSize: ReadingType.label(preferredBody * 26 / 16))).tracking(0.5)
+                                    .foregroundStyle(StoryQuoteStyle.brass).frame(minHeight: 16)
                                     .accessibilityIdentifier("story-subject").padding(.top, 14)
                             }
-                            let links = StoryInteractionPolicy.links(selected.story, subjectID: selected.subject, library: library)
+                            let links = reader.links(for: selected, library: library)
                             StoryQuotedBody(story: selected.story, links: links, size: bodySize, onName: { onName($0, selected.story.source) }, onShare: { excerpt in
                                 sharing = ShareCapture.story(selected.story, readingWork: selected.readingWork, excerpt: excerpt)
                             }, onShareGolden: { quote in
@@ -55,11 +61,13 @@ struct PullOutArticle<Header: View, Empty: View>: View {
                                 .padding(.top, selected.scope == nil ? 16 : 6)
                             if let photo { StoryPrintPhoto(photo: photo).padding(.top, 24) }
                             StoryReadingFooter(story: selected.story, links: links, onName: { onName($0, selected.story.source) }).padding(.top, 22)
-                            if reader.hasUpdate {
-                                Text("资料已更新 · 收起后换成新版本").font(.system(size: 12.5)).foregroundStyle(ArtworkPalette.tx3).padding(.top, 14)
-                            }
-                        } else { empty().padding(.top, 16) }
+                            // A newer version waits until the story is closed, without a note about it (AUDIT-1210 ⑦).
+                          }
+                          .frame(maxWidth: .infinity, alignment: .leading)
+                          .transition(.opacity)
+                        } else { empty().padding(.top, 16).transition(.opacity) }
                     }
+                    .animation(.easeOut(duration: 0.24), value: snapshot?.key)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, 26).padding(.top, 20)
                     .background(ReaderScrollAnchor(reader: reader).allowsHitTesting(false))
@@ -132,7 +140,7 @@ struct PullOutArticle<Header: View, Empty: View>: View {
         }
     }
     private func dragBegan(_ mode: ReaderVerticalPan.Mode, _ time: TimeInterval) {
-        if mode == .opening { reader.openingMeasure = PerfAction("story") }
+        reader.openingMeasure = mode == .opening ? PerfAction("story") : PerfAction("story-close")
         waitingForTop = false; restoreTask?.cancel(); scrollToRestore = nil
         reader.generation += 1; dragMode = mode
         reader.dragOrigin = reader.presentedOffset
@@ -194,6 +202,7 @@ struct PullOutArticle<Header: View, Empty: View>: View {
         reader.pinned = reader.pinned ?? current; settle(expanded: true)
     }
     private func close() {
+        if reader.openingMeasure == nil { reader.openingMeasure = PerfAction("story-close") }
         if reader.scrollOffset > 1 {
             waitingForTop = true
             withAnimation(.easeOut(duration: 0.18)) { position.scrollTo(edge: .top) }
@@ -349,14 +358,12 @@ struct PullOutLinkedText: UIViewRepresentable {
     var quotes: [StoryQuote] = []
     var open: Set<String> = []
     var onQuote: ((StoryQuote) -> Void)? = nil
-    /// 0.5.50: the opening paragraph reads as the standfirst — a little larger and fully inked — and a
-    /// long press anywhere in it takes the whole paragraph (anson 12-01: 「他本身是一个总起句，样式看起来就可以整段选中」).
-    var lede = false
     func makeCoordinator() -> Coordinator { Coordinator(self) }
     func makeUIView(context: Context) -> UITextView {
         let view = StorySelectionTextView(); view.isEditable = false; view.isScrollEnabled = false
         view.isSelectable = true
         view.installSharingInteraction()
+        view.onQuoteTap = { [weak coordinator = context.coordinator] url in coordinator?.open(url) }
         view.backgroundColor = .clear; view.textContainerInset = .zero; view.textContainer.lineFragmentPadding = 0
         view.delegate = context.coordinator; view.accessibilityIdentifier = "story-full-body"
         view.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
@@ -365,13 +372,12 @@ struct PullOutLinkedText: UIViewRepresentable {
     func updateUIView(_ view: UITextView, context: Context) {
         context.coordinator.parent = self
         (view as? StorySelectionTextView)?.onShare = onShare
-        (view as? StorySelectionTextView)?.selectsWholeText = lede
         guard context.coordinator.text != text || context.coordinator.targets != links.targets || context.coordinator.size != size
-                || context.coordinator.quotes != quotes || context.coordinator.open != open || context.coordinator.lede != lede else { return }
+                || context.coordinator.quotes != quotes || context.coordinator.open != open else { return }
         context.coordinator.text = text; context.coordinator.targets = links.targets; context.coordinator.size = size
-        context.coordinator.quotes = quotes; context.coordinator.open = open; context.coordinator.lede = lede
+        context.coordinator.quotes = quotes; context.coordinator.open = open
         var seen = Set<String>()
-        let value = Self.attributed(text, links: links, size: size, quotes: Array(quotes.enumerated()), open: open, lede: lede, seen: &seen)
+        let value = Self.attributed(text, links: links, size: size, quotes: Array(quotes.enumerated()), open: open, seen: &seen)
         view.linkTextAttributes = [:]
         if view.attributedText != value { view.attributedText = value }
         view.accessibilityHint = quotes.isEmpty ? nil : "引号里的话可以点开看原文"
@@ -380,9 +386,9 @@ struct PullOutLinkedText: UIViewRepresentable {
     /// the names already underlined earlier in the story — each name is marked once, where it first
     /// appears (12-02: one name dotted six times in a paragraph read as noise).
     static func attributed(_ text: String, links: StoryTextLinks, size: CGFloat, quotes: [(offset: Int, element: StoryQuote)],
-                           open: Set<String>, lede: Bool, paragraphSpacing: CGFloat = 0, seen: inout Set<String>) -> NSMutableAttributedString {
+                           open: Set<String>, paragraphSpacing: CGFloat = 0, seen: inout Set<String>) -> NSMutableAttributedString {
         let clean = StoryTextPresentation.clean(text), value = NSMutableAttributedString(string: clean)
-        let type = StoryType(bodySize: size, lede: lede)
+        let type = StoryType(bodySize: size)
         let paragraph = NSMutableParagraphStyle(); paragraph.minimumLineHeight = type.lineHeight; paragraph.maximumLineHeight = type.lineHeight
         paragraph.lineBreakStrategy = []; paragraph.lineBreakMode = .byWordWrapping; paragraph.paragraphSpacing = paragraphSpacing
         value.addAttributes([.font: type.font,
@@ -430,12 +436,13 @@ struct PullOutLinkedText: UIViewRepresentable {
         var size: CGFloat = 0
         var quotes: [StoryQuote] = []
         var open: Set<String> = []
-        var lede = false
         init(_ parent: PullOutLinkedText) { self.parent = parent }
         func textView(_ textView: UITextView, shouldInteractWith URL: URL, in characterRange: NSRange, interaction: UITextItemInteraction) -> Bool {
-            open(URL); return false
+            // Quotes are the text view's own tap (StorySelectionTextView.quoteTap); here only names.
+            if URL.scheme != StoryQuoteStyle.scheme { open(URL) }
+            return false
         }
-        private func open(_ url: URL) {
+        func open(_ url: URL) {
             if url.scheme == StoryQuoteStyle.scheme, let index = Int(url.host ?? ""), parent.quotes.indices.contains(index) {
                 parent.onQuote?(parent.quotes[index]); return
             }
@@ -445,6 +452,8 @@ struct PullOutLinkedText: UIViewRepresentable {
         /// can be selected and shared like any other (0.5.49, anson 12-01: 「这里反而又不能分享金句了」).
         func textView(_ textView: UITextView, primaryActionFor textItem: UITextItem, defaultAction: UIAction) -> UIAction? {
             guard case .link(let url) = textItem.content else { return defaultAction }
+            // VoiceOver activates links through this action, so it stays theirs there.
+            if url.scheme == StoryQuoteStyle.scheme, !UIAccessibility.isVoiceOverRunning { return nil }
             return UIAction { [weak self] _ in self?.open(url) }
         }
         func textView(_ textView: UITextView, menuConfigurationFor textItem: UITextItem, defaultMenu: UIMenu) -> UITextItem.MenuConfiguration? {
@@ -458,6 +467,9 @@ struct PullOutLinkedText: UIViewRepresentable {
 /// Suppress the system's plain-text share action; the native menu uses our card action.
 final class StorySelectionTextView: UITextView, @preconcurrency UIEditMenuInteractionDelegate, @preconcurrency UIGestureRecognizerDelegate {
     var onShare: ((StoryShareSelection) -> Void)?
+    /// A tap on a quote (its brass dotted words). The text view's own link tap only answered a finger right on a glyph,
+    /// so a tap in the line's leading or a hair beside the words did nothing (anson 12-10 「下面的这句原话经常点击了没有反应」).
+    var onQuoteTap: ((URL) -> Void)?
     private lazy var sharingMenu = UIEditMenuInteraction(delegate: self)
     private var selectionTask: Task<Void, Never>?
     private var installedMenu = false
@@ -468,10 +480,41 @@ final class StorySelectionTextView: UITextView, @preconcurrency UIEditMenuIntera
         let press = UILongPressGestureRecognizer(target: self, action: #selector(selectionPress(_:)))
         press.minimumPressDuration = 0.45; press.cancelsTouchesInView = false; press.delegate = self
         addGestureRecognizer(press)
+        let tap = UITapGestureRecognizer(target: self, action: #selector(quoteTap(_:)))
+        tap.cancelsTouchesInView = false; tap.delegate = self
+        addGestureRecognizer(tap)
     }
-    /// The standfirst: a long press takes the whole paragraph.
-    var selectsWholeText = false
-    /// Ranges a long press takes whole when the story is one text (the standfirst).
+    /// The quote under a finger: the nearest place in the text, if the finger is on its line (its whole height, plus
+    /// the leading around it) and within a few points of the words.
+    func quoteLink(at point: CGPoint) -> URL? {
+        guard let text = attributedText, text.length > 0, let position = closestPosition(to: point) else { return nil }
+        let caret = caretRect(for: position)
+        let index = offset(from: beginningOfDocument, to: position)
+        let style = text.attribute(.paragraphStyle, at: min(max(0, index), text.length - 1), effectiveRange: nil) as? NSParagraphStyle
+        let line = max(caret.height, style?.minimumLineHeight ?? 0)
+        let slack = max(8, (line - caret.height) / 2 + 6)
+        guard point.y >= caret.minY - slack, point.y <= caret.maxY + slack, abs(point.x - caret.midX) <= 28 else { return nil }
+        // A name right after a quote is the name's tap, not the quote's.
+        if index < text.length, let url = text.attribute(.link, at: index, effectiveRange: nil) as? URL, url.scheme != StoryQuoteStyle.scheme { return nil }
+        for i in [index, index - 1] where i >= 0 && i < text.length {
+            if let url = text.attribute(.link, at: i, effectiveRange: nil) as? URL, url.scheme == StoryQuoteStyle.scheme { return url }
+        }
+        return nil
+    }
+    @objc private func quoteTap(_ tap: UITapGestureRecognizer) {
+        guard tap.state == .ended, selectedRange.length == 0, let url = quoteLink(at: tap.location(in: self)) else { return }
+        onQuoteTap?(url)
+    }
+    /// Opening or closing an original changes the text at once; the old picture dissolves into the new one instead of
+    /// the words below jumping (anson 12-10 「弹出原话标签纸的时候动画很不流畅」).
+    func dissolveChange(_ change: () -> Void) {
+        guard window != nil, !UIAccessibility.isReduceMotionEnabled, let old = snapshotView(afterScreenUpdates: false) else { change(); return }
+        old.frame = CGRect(origin: contentOffset, size: bounds.size); old.isUserInteractionEnabled = false
+        change()
+        addSubview(old)
+        UIView.animate(withDuration: 0.26, delay: 0, options: [.curveEaseOut, .allowUserInteraction]) { old.alpha = 0 } completion: { _ in old.removeFromSuperview() }
+    }
+    /// The story's paragraphs when it is one text: a long press takes the one under the finger.
     var wholeRanges: [NSRange] = []
     /// An opened original set under its paragraph, drawn as a block behind the text: a brass rule and
     /// a faint wash for words, a paper card for a lyric.
@@ -559,22 +602,13 @@ final class StorySelectionTextView: UITextView, @preconcurrency UIEditMenuIntera
     }
     @objc private func selectionPress(_ press: UILongPressGestureRecognizer) {
         pressing = press.state == .began || press.state == .changed
-        // A long press on a quote (a link that opens its original) selects the whole quoted line, so it
-        // can be copied or shared like any other text (0.5.49: 「这里反而又不能分享金句了」). 0.5.50: in the
-        // standfirst it takes the paragraph, elsewhere the sentence under the finger — what one shares.
+        // A long press takes the whole paragraph under the finger, quotes included; the handles then
+        // narrow it (REQ-1208, anson 12-08: people share later paragraphs, not only the opening one).
+        // An opened original is a paragraph of its own.
         if press.state == .began, let position = closestPosition(to: press.location(in: self)) {
             let offset = self.offset(from: beginningOfDocument, to: position)
-            var range = NSRange(location: 0, length: 0)
-            if offset < textStorage.length, let url = textStorage.attribute(.link, at: offset, effectiveRange: &range) as? URL,
-               url.scheme == StoryQuoteStyle.scheme {
-                wanted = range
-            } else if selectsWholeText {
-                wanted = NSRange(location: 0, length: textStorage.length)
-            } else if let whole = wholeRanges.first(where: { NSLocationInRange(offset, $0) }) {
-                wanted = whole
-            } else {
-                wanted = StorySentence.range(around: offset, in: textStorage.string)
-            }
+            wanted = wholeRanges.first(where: { NSLocationInRange(offset, $0) })
+                ?? StoryParagraph.range(around: offset, in: textStorage.string)
             if let wanted { selectedRange = wanted }
         }
         if press.state == .ended || press.state == .cancelled { selectionChanged() }
@@ -647,19 +681,15 @@ final class StorySelectionTextView: UITextView, @preconcurrency UIEditMenuIntera
     }
 }
 
-/// The sentence a finger rests on: from after the previous 。！？ to its own, with a closing quote mark.
-enum StorySentence {
+/// The paragraph a finger rests on, without its line break and surrounding blanks.
+enum StoryParagraph {
     static func range(around offset: Int, in text: String) -> NSRange? {
-        let ns = text as NSString, ends = CharacterSet(charactersIn: "。！？!?\n")
+        let ns = text as NSString
         guard ns.length > 0 else { return nil }
-        let at = min(max(0, offset), ns.length - 1)
-        var start = at
-        while start > 0, let scalar = UnicodeScalar(ns.character(at: start - 1)), !ends.contains(scalar) { start -= 1 }
-        var end = at
-        while end < ns.length, let scalar = UnicodeScalar(ns.character(at: end)), !ends.contains(scalar) { end += 1 }
-        if end < ns.length { end += 1 }
-        while end < ns.length, "”」』\"".contains(ns.substring(with: NSRange(location: end, length: 1))) { end += 1 }
-        while start < end, ns.substring(with: NSRange(location: start, length: 1)).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { start += 1 }
-        return end > start ? NSRange(location: start, length: end - start) : nil
+        var range = ns.paragraphRange(for: NSRange(location: min(max(0, offset), ns.length - 1), length: 0))
+        func blank(_ at: Int) -> Bool { ns.substring(with: NSRange(location: at, length: 1)).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+        while range.length > 0, blank(NSMaxRange(range) - 1) { range.length -= 1 }
+        while range.length > 0, blank(range.location) { range.location += 1; range.length -= 1 }
+        return range.length > 0 ? range : nil
     }
 }

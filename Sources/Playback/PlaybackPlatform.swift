@@ -89,6 +89,7 @@ struct PlatformRecording: Codable, Equatable, Identifiable, Sendable {
     let album: String
     let seconds: Double
     let artwork: String
+    var isrc: String? = nil
     var id: String { platform.rawValue + ":song:" + (numericID ?? identifier) }
     var url: URL {
         if platform == .qq { return URL(string: "https://y.qq.com/n/ryqq_v2/songDetail/" + (numericID ?? identifier))! }
@@ -157,7 +158,7 @@ struct PlatformRecording: Codable, Equatable, Identifiable, Sendable {
 }
 
 struct ListeningDestination: Codable, Equatable, Sendable {
-    enum Evidence: String, Codable { case sourceID, userConfirmed }
+    enum Evidence: String, Codable { case sourceID, userConfirmed, recognitionMatched }
     let platform: PlaybackPlatform
     let identifier: String
     let url: URL
@@ -176,11 +177,18 @@ struct ListeningDestination: Codable, Equatable, Sendable {
         let d = values[id.rawValue]?[platform.rawValue]
         return d?.valid == true ? d : nil
     }
-    func confirm(_ recording: PlatformRecording, for id: WorkID) {
+    func forget(_ id: WorkID, platform: PlaybackPlatform) {
+        guard values[id.rawValue]?.removeValue(forKey: platform.rawValue) != nil else { return }
+        persist()
+    }
+    func confirm(_ recording: PlatformRecording, for id: WorkID, evidence: ListeningDestination.Evidence = .userConfirmed) {
         let d = ListeningDestination(platform: recording.platform, identifier: recording.numericID ?? recording.identifier,
-            url: recording.url, evidence: .userConfirmed)
+            url: recording.url, evidence: evidence)
         guard d.valid else { return }
         values[id.rawValue, default: [:]][recording.platform.rawValue] = d
+        persist()
+    }
+    private func persist() {
         if let data = try? JSONEncoder().encode(values) { defaults.set(data, forKey: "playback.destinations.v1") }
     }
 }

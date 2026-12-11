@@ -163,8 +163,9 @@ struct SharePreview: View {
     }
     private var saveNote: String? {
         switch save {
-        case .denied: "番外没有添加照片的权限，所以存不进相册。"
-        case .failed(let reason): "没存上：" + reason
+        case .denied: "没有添加照片的权限，存不进相册。"
+        // The system's own words for the failure are not for a reader (0.5.70); the button under this says 再存一次.
+        case .failed: "没存进相册"
         default: nil
         }
     }

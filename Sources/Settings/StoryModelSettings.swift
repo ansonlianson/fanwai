@@ -359,7 +359,7 @@ struct ResearchModelConfiguration: Sendable {
         let value = value.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !value.isEmpty else { return }
         do { try keychain.save(.init(value: value), account: account); changed(); refreshLocal(); refreshModels() }
-        catch { connectionResult = StoryModelError.invalidKey.rawValue }
+        catch { connectionResult = "API Key 无效" }
     }
     func removeKey() {
         guard !preferences.providerID.isEmpty else { return }
@@ -370,7 +370,7 @@ struct ResearchModelConfiguration: Sendable {
             if usesSeededAddress { preferences.internalCustomDisabled = true }
             changed(); refreshLocal()
         }
-        catch { connectionResult = StoryModelError.invalidKey.rawValue }
+        catch { connectionResult = "API Key 无效" }
     }
     func client(checking: Bool = false) -> (any StoryModelClient)? { configuration(checking: checking)?.client(checking: checking) }
     /// A service lists every model it has: speech, pictures, embeddings and so on. Only models that
@@ -406,7 +406,7 @@ struct ResearchModelConfiguration: Sendable {
     func testConnection() async {
         guard !testing else { return }
         guard let configuration = own(checking: false) else {
-            connectionResult = hasKey ? StoryModelError.unavailableModel.rawValue : StoryModelError.invalidKey.rawValue; return
+            connectionResult = hasKey ? StoryModelError.unavailableModel.rawValue : "API Key 无效"; return
         }
         let version = revision
         testing = true; connectionResult = nil; probeResult = nil; connectionError = nil
@@ -491,7 +491,7 @@ struct ResearchModelConfiguration: Sendable {
     /// Each failure names its cause and the one thing to do about it.
     nonisolated static func problem(_ error: StoryModelError, host: String) -> String {
         switch error {
-        case .invalidKey: "密钥不对，去服务商后台重新复制。"
+        case .invalidKey: "API Key 不对，去服务商后台重新复制。"
         case .insufficientBalance: "余额不足，充值后再试。"
         case .unavailableModel: "这个模型用不了，换一个模型。"
         default: "连不上 \(host)。检查网络后再试。"

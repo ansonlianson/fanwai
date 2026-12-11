@@ -103,7 +103,7 @@ final class DiscoveryBackground {
     static func short(_ title: String) -> String { title.count <= 12 ? title : String(title.prefix(11)) + "…" }
 
     func finish(_ id: String, title: String, summary: String, success: Bool, interrupted: Bool = false,
-                doneTitle: String? = nil, teaser: String? = nil, found: Int = 0) {
+                doneTitle: String? = nil, teaser: String? = nil, found: Int = 0, cause: String? = nil) {
         guard callbacks[id] != nil else { return }
         callbacks[id] = nil
         foregroundJobs[id] = nil
@@ -116,7 +116,7 @@ final class DiscoveryBackground {
                 // for a moment and the Lock Screen keeps the card for 15 minutes.
                 if inFront { island.end(id) } else { holdThenEnd(id) }
             } else {
-                island.failed(id, stopped: interrupted)
+                island.failed(id, stopped: interrupted, cause: cause)
                 if inFront { island.end(id) } else { holdThenEnd(id, seconds: 2) }
             }
         }

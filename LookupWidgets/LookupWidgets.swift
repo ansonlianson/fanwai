@@ -49,12 +49,30 @@ struct LookupControl: ControlWidget {
     }
 }
 
+struct RecognitionControl: ControlWidget {
+    var body: some ControlWidgetConfiguration {
+        StaticControlConfiguration(kind: "xyz.fanwai.app.recognize") {
+            ControlWidgetButton(action: RecognizeSongIntent()) {
+                Label("听歌识曲", systemImage: "shazam.logo")
+            }
+        }.displayName("听歌识曲").description("认出正在放的歌，在番外里看它的故事。")
+    }
+}
+
 /// R3 (anson 12-01). One look for every lookup 番外 starts itself; the stop control lives in the app.
 struct LookupLiveActivity: Widget {
+    /// A lookup that stopped reporting (the app was closed or killed mid-lookup) is shown as waiting for the reader to
+    /// come back, not as still running with its clock counting for hours (0.5.70; the app marks each update stale
+    /// five minutes on).
+    private func shown(_ context: ActivityViewContext<LookupActivityAttributes>) -> LookupActivityAttributes.ContentState {
+        var state = context.state
+        if context.isStale, state.state == "running" { state.state = "interrupted" }
+        return state
+    }
     var body: some WidgetConfiguration {
         ActivityConfiguration(for: LookupActivityAttributes.self) { context in
             group(context) {
-                R3LockScreen(title: context.attributes.trackTitle, state: context.state)
+                R3LockScreen(title: context.attributes.trackTitle, state: shown(context))
             }
             .widgetURL(taskURL(context))
             .activityBackgroundTint(WWDCIslandPalette.lockBackground)
@@ -62,25 +80,25 @@ struct LookupLiveActivity: Widget {
         } dynamicIsland: { context in
             DynamicIsland {
                 DynamicIslandExpandedRegion(.leading) {
-                    group(context) { R3Cover(state: context.state, size: 52) }
+                    group(context) { R3Cover(state: shown(context), size: 52) }
                         .padding(.leading, 4).padding(.top, 2)
                 }
                 DynamicIslandExpandedRegion(.center) {
-                    R3ExpandedCenter(title: context.attributes.trackTitle, state: context.state)
+                    R3ExpandedCenter(title: context.attributes.trackTitle, state: shown(context))
                         .padding(.top, 2)
                 }
                 DynamicIslandExpandedRegion(.trailing) {
-                    R3Clock(state: context.state, size: 17, width: 52).padding(.trailing, 6).padding(.top, 2)
+                    R3Clock(state: shown(context), size: 17, width: 52).padding(.trailing, 6).padding(.top, 2)
                 }
                 DynamicIslandExpandedRegion(.bottom) {
-                    R3ExpandedBottom(state: context.state)
+                    R3ExpandedBottom(state: shown(context))
                 }
             } compactLeading: {
                 R3Record(turns: context.state.turns ?? 0, size: 24)
             } compactTrailing: {
-                R3Clock(state: context.state, size: 15, width: 42)
+                R3Clock(state: shown(context), size: 15, width: 42)
             } minimal: {
-                R3Minimal(state: context.state)
+                R3Minimal(state: shown(context))
             }
             .widgetURL(taskURL(context))
             .keylineTint(context.state.isDone ? R3Palette.brass : R3Palette.cobalt)
@@ -98,5 +116,5 @@ struct LookupLiveActivity: Widget {
 }
 
 @main struct FanwaiLookupWidgets: WidgetBundle {
-    var body: some Widget { QuickLookupWidget(); LookupControl(); LookupLiveActivity() }
+    var body: some Widget { QuickLookupWidget(); LookupControl(); RecognitionControl(); LookupLiveActivity() }
 }

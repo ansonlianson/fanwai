@@ -10,8 +10,10 @@ struct ShopNowPage: View, @MainActor Equatable {
     let entity: SeedGraph.Entity
     let transitionNamespace: Namespace.ID
     var navigationRoot = ""
+    /// The work page directly below this one, if any (C: why this page was opened).
+    var arrivedFrom: String? = nil
     static func == (a: Self, b: Self) -> Bool {
-        a.entity == b.entity && a.navigationRoot == b.navigationRoot
+        a.entity == b.entity && a.navigationRoot == b.navigationRoot && a.arrivedFrom == b.arrivedFrom
             && a.isCurrent == b.isCurrent && a.isPlaying == b.isPlaying && a.idle == b.idle
             && a.isTabActive == b.isTabActive && a.embedInSpatialStage == b.embedInSpatialStage
             && a.queuedIDs == b.queuedIDs && a.savedIDs == b.savedIDs
@@ -77,6 +79,34 @@ struct ShopNowPage: View, @MainActor Equatable {
         }
         return word.isEmpty ? "" : word + " · "
     }
+    /// Why this page was opened, said from this page's side, from the relation the previous page's crate showed
+    /// (0.5.70 (97), anson 12-10 C 「好」): 「《時が止まった日》是它的主题曲」. The crate writes its relations from the page
+    /// it belongs to (主题曲出自, 翻唱版本, 被采样于); a relation not listed here is not turned around by guesswork.
+    static func arrivalPhrase(origin: String, relation: String) -> String? {
+        let title = origin.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !title.isEmpty else { return nil }
+        let named = "《" + title + "》"
+        if relation.hasSuffix("出自"), relation.count > 2 { return named + "是它的" + String(relation.dropLast(2)) }
+        switch relation {
+        case "为此而作": return named + "为它而作"
+        case "被采样于": return "采样了" + named
+        case "采样自": return "被" + named + "采样"
+        case "采用音乐": return named + "用了它"
+        case "原曲", "翻唱版本", "改编版本", "钢琴改编", "原声作品", "原声", "电影原作", "剧集原作", "原作", "同作 OP", "同作 ED", "同片片尾曲":
+            return named + "的" + relation
+        default: return nil
+        }
+    }
+    /// What the work is, then the rest: 「电影 · 2025」. Never twice when the rest already says it (「电影 · 电影 · 2025」)
+    /// and never a separator with nothing after it (「剧集 · 」) — 0.5.70 (95).
+    static func identityLine(_ entity: SeedGraph.Entity, work: Work, rest: String) -> String {
+        let word = kindPrefix(entity, work: work).replacingOccurrences(of: " · ", with: "")
+        let rest = rest.trimmingCharacters(in: .whitespacesAndNewlines)
+        // The rest may say it in the catalogue's own word: 「电视剧 · 2024」 is not 「剧集 · 电视剧 · 2024」.
+        let said = [word, work.kind].filter { !$0.isEmpty }
+        if word.isEmpty || said.contains(where: { rest == $0 || rest.hasPrefix($0 + " ") }) { return rest }
+        return rest.isEmpty ? word : word + " · " + rest
+    }
 
 
     private var articleEntity: SeedGraph.Entity {
@@ -90,34 +120,31 @@ struct ShopNowPage: View, @MainActor Equatable {
     }
 
     var body: some View {
+        let _ = PerfAction.body("ShopNowPage")
         let _ = EvalPerformance.event("ShopNowPage.body")
         GeometryReader { geo in
             let W = geo.size.width
             let k = W / ShopPlates.plateWidth
             let r = W / 402
             let reader = readers.reader(for: entity.id)
-            // The crate rests just above the dock, as it rested above the old two-row bar; with one row the
-            // story gains the height (anson 12-02: 「不要让唱片箱下面的空白这么多…增加故事页的高度」).
-            let plateBinY = ShopPlates.plateHeight * k - (ShopPlates.plateHeight - Self.binTop) * k * 0.92
-            let dockTop = geo.size.height - ShopDock<EmptyView>.bottomGap(safeBottom: geo.safeAreaInsets.bottom) - ShopDock<EmptyView>.height
-            let binY = embedInSpatialStage ? 598 * r : max(plateBinY, dockTop - 180 * r)
+            // 0.5.70 (98), anson 12-10 「二级作品页还是老的 UI 背景」: a work page stands in the same room as 此刻 — the
+            // wall, the lamp, the ledge and the crate at the same places — so it lays out exactly as 此刻 does.
+            let binY = 598 * r
             // On 此刻 the outer cabinet shoulders are 10.67 design points below the crate origin.
             let cabinetTop = binY + 10.67 * r
-            let fadeTop = embedInSpatialStage ? cabinetTop - 88 * r : binY - 84 * r
-            let fadeBottom = embedInSpatialStage ? cabinetTop - 6 * r : binY - 44 * r
-            let expandHitBottom = embedInSpatialStage ? cabinetTop : fadeTop + 66 * r
-            let restTop = embedInSpatialStage ? 338 * r : (333 - Self.lift) * r
+            let fadeTop = cabinetTop - 88 * r
+            let fadeBottom = cabinetTop - 6 * r
+            let expandHitBottom = cabinetTop
+            let restTop = 338 * r
             let expandedTop = max(168 * r, geo.safeAreaInsets.top + 88)
             let distance = max(1, restTop - expandedTop)
             ZStack(alignment: .topLeading) {
                 if !embedInSpatialStage {
-                Self.base
-                PullOutSceneLayer(reader: reader, layer: .hero, travel: distance, cabinetExit: 0, reduceMotion: PianwaiRuntime.reduceMotion(reduceMotion)) {
-                    ShopPageHeroRegion(entity: entity, isCurrent: isCurrent, isPlaying: isPlaying, idle: idle, isReading: reader.isReading, isTabActive: isTabActive, k: k, r: r)
-                        .offset(y: -Self.lift * r)
+                    // The 此刻 camera on the same wall, with this work on the stand under its lamp.
+                    ShopWorldScene(stand: ShopWorldScene.Record(entity), recent: [], saved: [], total: 0, onlyTrails: false,
+                                   playing: isPlaying, e: 0, wall: 0, shelf: 0, spotlight: true).equatable()
                 }
-                }
-                ShopPageArticleRegion(entity: articleEntity, isCurrent: isCurrent, visit: visit,
+                ShopPageArticleRegion(entity: articleEntity, isCurrent: isCurrent, arrivedFrom: arrivedFrom, visit: visit,
                     onFeedback: { feedbackDraft = .init(snapshot: $0) }, idle: idle, queuedIDs: queuedIDs, savedIDs: savedIDs,
                     onStoryName: onStoryName, onReadingName: onReadingName, onNext: onNext, onSave: onSave,
                     onWorks: onWorks, onRetry: onRetry, onCreator: onCreator,
@@ -125,7 +152,8 @@ struct ShopNowPage: View, @MainActor Equatable {
                     fadeTop: fadeTop, expandHitBottom: expandHitBottom,
                     bottomInset: max(156 * r, playbackTop.isFinite ? geo.frame(in: .global).maxY - playbackTop + 18 : 0))
                 .modifier(NowContentRevealModifier(enabled: embedInSpatialStage))
-                PullOutFade(reader: reader, width: W, height: geo.size.height, top: fadeTop, bottom: fadeBottom, reachesCabinet: embedInSpatialStage, reduceMotion: PianwaiRuntime.reduceMotion(reduceMotion))
+                // Every page fades its story into the cabinet the same way (98: a work page used the other stops).
+                PullOutFade(reader: reader, width: W, height: geo.size.height, top: fadeTop, bottom: fadeBottom, reachesCabinet: true, reduceMotion: PianwaiRuntime.reduceMotion(reduceMotion))
                     .modifier(NowContentRevealModifier(enabled: embedInSpatialStage))
                 PullOutSceneLayer(reader: reader, layer: .cabinet, travel: distance,
                     cabinetExit: max(1, geo.size.height - binY + 30), reduceMotion: PianwaiRuntime.reduceMotion(reduceMotion)) {
@@ -134,23 +162,17 @@ struct ShopNowPage: View, @MainActor Equatable {
                         onRetry: onRetry, visit: visit, k: k, W: W, r: r, top: binY)
                 }
                 .modifier(NowContentRevealModifier(enabled: embedInSpatialStage, crate: true))
-                if !embedInSpatialStage {
-                    PullOutMore(reader: reader, width: W, y: binY - 30 * r)
-                }
                 PullOutHeroHitArea(reader: reader) {
                     ShopPageHeroHit(entity: entity, isCurrent: isCurrent, isPlaying: isPlaying, idle: idle,
-                                    k: k, transition: transitionNamespace, onPlayback: onPlayback, onGraph: onGraph, onObjectFrame: onObjectFrame)
-                        .offset(y: -Self.lift * r)
-                }
-                if !embedInSpatialStage {
-                LinearGradient(colors: [.black.opacity(0.35), .black.opacity(0)], startPoint: .top, endPoint: .bottom)
-                    .frame(width: W, height: 60 * r).allowsHitTesting(false)
+                                    r: r, transition: transitionNamespace, onPlayback: onPlayback, onGraph: onGraph, onObjectFrame: onObjectFrame)
                 }
             }
             .frame(width: W, height: geo.size.height, alignment: .topLeading)
             .clipped()
         }
         .ignoresSafeArea()
+        // One type scale on every page: a work page used the smaller one (anson 12-10 「故事页的字体大小都不一样」).
+        .environment(\.shopReadingWall, true)
         .foregroundStyle(Self.ink)
         .modifier(StandaloneShopNowToolbarModifier(
             active: !embedInSpatialStage,
@@ -296,6 +318,7 @@ private struct ShopPageHeroRegion: View {
         return nil
     }
     var body: some View {
+        let _ = PerfAction.body("HeroRegion")
         let current = library.catalog.works[catalogID] == nil ? entity : SeedLibraryBridge.entity(for: catalogID, in: library)
         ShopHeroScene(heroPart: heroPart, heroEntity: current, catalogID: catalogID, k: k, r: r,
                       showsPlaying: isCurrent && isPlaying && !idle, reduceMotion: reduceMotion,
@@ -311,45 +334,44 @@ private struct ShopPageHeroHit: View {
     let isCurrent: Bool
     let isPlaying: Bool
     let idle: Bool
-    let k: CGFloat
+    /// Screen points per wall point (width / 402).
+    let r: CGFloat
     let transition: Namespace.ID
     let onPlayback: () -> Void
     let onGraph: (String) -> Void
     let onObjectFrame: (String, CGRect) -> Void
     var body: some View {
-        let part: String = switch entity.kind {
-        case .song, .album: "lp"
-        case .film, .tv, .video, .game: "bd"
-        case .book, .manga: "book"
-        case .person, .group: "person"
-        }
-        let m = ShopPlates.shared.main(part)
-        let sleeve = m?.slots["hero"]?.bounds ?? .zero
-        let b = sleeve.union(m?.slots["disc"]?.bounds ?? .zero)
+        let _ = PerfAction.body("HeroHit")
+        // Where the stand's object is drawn: the wall seen through the 此刻 camera (0.5.70 (98)). The touch areas used to
+        // come from the old page plates, lifted 16 pt — a film's case on a work page could only be opened by its top half
+        // and the wall above it.
+        let camera = WorldCamera.transform(e: 0, wallScroll: 0).concatenating(CGAffineTransform(scaleX: r, y: r))
+        let sleeve = (entity.kind.isMusic ? ShopWorldScene.standSleeveRect : ShopWorldScene.standObjectRect(entity)).applying(camera)
+        let b = entity.kind.isMusic ? sleeve.union(ShopWorldScene.standDiscRect.applying(camera)) : sleeve
         let plays = isCurrent && entity.kind.isMusic
         ZStack(alignment: .topLeading) {
-            Color.clear.frame(width: b.width * k, height: b.height * k)
+            Color.clear.frame(width: b.width, height: b.height)
                 .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { onObjectFrame(entity.id, $0) }
             if plays, b.maxX > sleeve.maxX {
                 Button { onPlayback() } label: { Color.clear.contentShape(.rect) }
                     .buttonStyle(.plain)
-                    .frame(width: (b.maxX - sleeve.maxX) * k, height: b.height * k)
-                    .offset(x: (sleeve.maxX - b.minX) * k)
+                    .frame(width: b.maxX - sleeve.maxX, height: b.height)
+                    .offset(x: sleeve.maxX - b.minX)
                     .accessibilityLabel(library.playbackPlatform == .apple ? (isPlaying && !idle ? "暂停" : "播放") : library.playbackPlatform.openTitle)
                     .accessibilityValue(library.playbackPlatform == .apple ? (isPlaying && !idle ? "播放中" : "已暂停") : "")
                     .accessibilityIdentifier("now-hero-" + entity.id)
             }
             Button { onGraph(entity.id) } label: { Rectangle().fill(Color.black.opacity(0.012)).contentShape(.rect) }
                 .buttonStyle(.plain)
-                .frame(width: sleeve.width * k, height: sleeve.height * k)
+                .frame(width: sleeve.width, height: sleeve.height)
                 .matchedTransitionSource(id: RelationBookletView.sleeveID(entity.id), in: transition)
-                .offset(x: (sleeve.minX - b.minX) * k, y: (sleeve.minY - b.minY) * k)
+                .offset(x: sleeve.minX - b.minX, y: sleeve.minY - b.minY)
                 .accessibilityLabel(entity.title)
                 .accessibilityHint("打开" + RelationBookletView.name)
                 .accessibilityIdentifier("now-sleeve-" + entity.id)
         }
-        .frame(width: b.width * k, height: b.height * k, alignment: .topLeading)
-        .padding(.leading, b.minX * k).padding(.top, b.minY * k)
+        .frame(width: b.width, height: b.height, alignment: .topLeading)
+        .padding(.leading, b.minX).padding(.top, b.minY)
     }
 }
 
@@ -476,6 +498,7 @@ private struct ShopPageBinRegion: View {
 
 
     var body: some View {
+        let _ = PerfAction.body("BinRegion")
         let available = items
         let availableIDs = available.map(\.id)
         let inventory = visibleItems(available)
@@ -640,6 +663,7 @@ private struct ShopPageGraphAction: View {
 private struct ShopPageArticleRegion: View {
     let entity: SeedGraph.Entity
     let isCurrent: Bool
+    let arrivedFrom: String?
     let visit: ShopBinVisit
     let onFeedback: (ResultFeedbackSnapshot) -> Void
     let idle: Bool
@@ -680,15 +704,27 @@ private struct ShopPageArticleRegion: View {
     private var story: Story? { isSeed ? stories.story(for: entity.id) : research.story(for: entity.id, library: library) }
     private var storyLoading: Bool { isSeed ? stories.isLoading(entity.id) : research.state(entity.id) == .loading }
     private var researchFailed: Bool { !isSeed && research.state(entity.id) == .failed }
-    private var arrival: Lead? { isSeed || isCurrent ? nil : research.lead(for: entity.id) }
     @State private var songIntroduction: Story?
     private var pausedSong: LeadSubject? {
         guard entity.kind == .song, story == nil, research.jobs.values[entity.id]?.failure?.budgetPaused == true else { return nil }
         return research.subject(entity.id, library: library)
     }
     private var catalogID: WorkID { library.catalog.canonicalID(for: SeedLibraryBridge.workID(entity.id)) }
-    private var kindPrefix: String { ShopNowPage.kindPrefix(entity, work: library.catalog.work(catalogID)) }
+    private func identityLine(_ display: SongTitlePresentation) -> String {
+        ShopNowPage.identityLine(entity, work: library.catalog.work(catalogID), rest: display.identity(creator: entity.subtitle))
+    }
+    /// A page opened from another page's crate says why, beside its identity line (C, anson 12-10), not in a line of
+    /// its own — read from the crate of the page directly below, never from an older visit by another way.
+    private var arrivalPhrase: String? {
+        guard !isSeed, !isCurrent, let arrivedFrom,
+              let opened = library.crateExploration.interests.last(where: { $0.entityID == entity.id }),
+              opened.fromEntityID == arrivedFrom else { return nil }
+        let origin = library.catalog.work(library.catalog.canonicalID(for: SeedLibraryBridge.workID(opened.fromEntityID)))
+        guard origin.id != catalogID else { return nil }
+        return ShopNowPage.arrivalPhrase(origin: SongTitlePresentation(origin.title, isSong: origin.isSong).title, relation: opened.relation)
+    }
     var body: some View {
+        let _ = PerfAction.body("ArticleRegion")
         PullOutArticle(reader: readers.reader(for: entity.id), current: storySnapshot, width: width, height: height,
             restTitleTop: restTop, expandedTitleTop: expandedTop, fadeStart: fadeTop,
             fadeEnd: expandHitBottom,
@@ -728,8 +764,16 @@ private struct ShopPageArticleRegion: View {
         let display = SongTitlePresentation(entity.title, isSong: entity.kind == .song)
         return VStack(alignment: .leading, spacing: 0) {
             HStack(alignment: .center, spacing: 12) {
-                Text(display.title).font(.system(size: min(34, (shopReadingWall ? 28 : 24) + (headerSize - 26) * 0.4), weight: .semibold)).tracking(-0.3)
-                    .lineHeight(.exact(points: 34)).lineLimit(2).minimumScaleFactor(0.8).accessibilityIdentifier("now-title")
+                // The reading text follows the system's text size, in one proportion: the title, the line under it and the
+                // story grow together (0.5.70 (98), anson 12-10 「字体大小是否要匹配系统的字体大小设置」), within limits that
+                // keep the page's layout.
+                Text(display.title).font(.system(size: ReadingType.title(headerSize), weight: .semibold)).tracking(-0.3)
+                    // The line height grows with the size: a fixed 34 pt made two-line titles at the largest sizes
+                    // run into each other and into the line under them.
+                    .lineHeight(.exact(points: (ReadingType.title(headerSize) * 1.21).rounded())).lineLimit(2).minimumScaleFactor(0.8)
+                    // Long press copies the name (0.5.70 (96), anson 12-10 「名字还不给我复制」).
+                    .textSelection(.enabled)
+                    .accessibilityIdentifier("now-title")
                 Spacer(minLength: 0)
                 if isCurrent && entity.kind.isMusic {
                     let isSaved = effectiveSavedIDs.contains(entity.id) || SeedLibraryBridge.saved(entity, in: library)
@@ -750,13 +794,23 @@ private struct ShopPageArticleRegion: View {
                     .buttonStyle(.plain)
                     .accessibilityLabel(isSaved ? "从唱片墙取下" : "收藏到唱片墙")
                     .accessibilityIdentifier("now-star")
+                } else if !isCurrent {
+                    // A work page's own pages elsewhere (豆瓣, 维基百科…) sit beside its title as the ☆ does on 此刻
+                    // (0.5.70 (99), anson 12-10 「标题两行、副标题、两个按钮，最后才是正文。需要去做一下排版设计」): the
+                    // story starts right under the title block instead of under a row of buttons.
+                    ShopLookupLinks(entity: entity, lead: research.lead(for: entity.id) ?? research.lead(for: catalogID.rawValue), mode: .icons)
                 }
             }
             HStack(spacing: 0) {
-                Text(kindPrefix + display.identity(creator: entity.subtitle))
+                Text(identityLine(display))
                     .foregroundStyle(onCreator != nil && entity.kind.isMusic && !isSeed ? ShopNowPage.accent : ShopNowPage.secondary)
                     .layoutPriority(1).lineLimit(1).contentShape(.rect).onTapGesture { onCreator?() }
                     .accessibilityIdentifier("now-identity")
+                if let arrivalPhrase {
+                    // Its own text: neither the creator link's colour nor its tap (C).
+                    Text(" · " + arrivalPhrase).foregroundStyle(ShopNowPage.secondary).lineLimit(1).truncationMode(.middle)
+                        .accessibilityIdentifier("now-arrival")
+                }
                 if let (text, target) = discoveryContext {
                     Button { onStoryName(target) } label: {
                         HStack(spacing: 3) {
@@ -765,25 +819,36 @@ private struct ShopPageArticleRegion: View {
                         }
                     }.buttonStyle(.plain).foregroundStyle(ArtworkPalette.tx3).accessibilityIdentifier("discovery-context")
                 }
-            }.font(.custom("PingFangSC-Regular", fixedSize: shopReadingWall ? 15 : 13.5))
-                .frame(height: 20).padding(.top, 5)
+            }.font(.custom("PingFangSC-Regular", fixedSize: ReadingType.identity(headerSize)))
+                .frame(height: max(20, (ReadingType.identity(headerSize) * 1.34).rounded())).padding(.top, 5)
+            if let url = library.catalog.works[catalogID]?.recognizedSong?.appleLink {
+                Link(destination: url) {
+                    Label("在 Apple Music 中聆听", systemImage: "arrow.up.right")
+                        .font(.footnote.weight(.medium)).foregroundStyle(ShopNowPage.accent)
+                        .frame(minHeight: 44)
+                }.accessibilityIdentifier("recognized-apple-link")
+            }
             // REQ-1130 设计稿② (anson 11-30): the song that is playing gets no listen buttons at
             // all; a page whose song Apple Music really lacks gets ONE row — 去网易云听 + 去别处搜 —
             // and only after the store lookup has come back empty.
             let showFallback = library.prominentFallbackWork(catalogID) != nil
             if !isCurrent {
-                let lookup = ShopLookupLinks(entity: entity, lead: research.lead(for: entity.id) ?? research.lead(for: catalogID.rawValue))
+                let lookup = ShopLookupLinks(entity: entity, lead: research.lead(for: entity.id) ?? research.lead(for: catalogID.rawValue), mode: .actions)
                 let actions = EntityActionButtons(entity: entity, queued: effectiveQueuedIDs.contains(entity.id), saved: effectiveSavedIDs.contains(entity.id),
                                                   excluding: ["豆瓣", "播放视频", "看频道"],
                                                   onNext: onNext, onSave: onSave, onWorks: onWorks)
+                let work = library.catalog.work(catalogID)
+                // The row under the title is for listening and watching only (the pages elsewhere moved beside the
+                // title, 0.5.70 (99)); a film, a book or a game with nothing to play has no row at all.
+                let listens = entity.kind.isMusic || work.isMusicWork || entity.kind == .video
+                    || EntityActions.labels(entity, library: library).contains { !["豆瓣", "播放视频", "看频道"].contains($0) }
                 if showFallback {
-                    let work = library.catalog.work(catalogID)
                     HStack(spacing: 8) {
                         actions.fixedSize(horizontal: true, vertical: false)
                         ElsewhereSearch(title: ElsewhereSearch.title(work), artist: work.creator.isEmpty ? entity.subtitle : work.creator)
                         Spacer(minLength: 0)
                     }.padding(.top, 10).transition(.opacity)
-                } else {
+                } else if listens {
                     HStack(spacing: 8) {
                         ITunesStoreBadge(work: library.catalog.work(SeedLibraryBridge.workID(entity.id)))
                         actions
@@ -820,11 +885,7 @@ private struct ShopPageArticleRegion: View {
 
     @ViewBuilder private var emptyStoryArea: some View {
         VStack(alignment: .leading, spacing: 8) {
-        if let arrival, !arrival.why.isEmpty {
-            Text(arrival.why).font(.system(size: 14.5)).lineSpacing(3).foregroundStyle(ShopNowPage.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-                .accessibilityIdentifier("lead-arrival")
-        }
+        // The reason a page was opened is said in its identity line now (C, anson 12-10), never a grey line of its own.
         if !isSeed, let job = research.jobs.values[entity.id], job.active {
             // A running lookup owns its configuration, even if the available
             // key/pass changes while it is in flight.
@@ -844,10 +905,10 @@ private struct ShopPageArticleRegion: View {
                     .font(.system(size: 13)).accessibilityIdentifier("discovery-update-required")
             } else {
                 HStack(spacing: 4) {
-                    Text(trial.connecting ? "正在连接查找服务" : "暂时连不上查找服务 ·")
+                    Text(trial.connecting ? "正在连接查歌服务" : "暂时连不上查歌服务 ·")
                         .foregroundStyle(ArtworkPalette.tx3)
                     if !trial.connecting {
-                        Button("重试") { Task { await trial.ensureOpenAccess(); onRetry() } }
+                        Button("重查") { Task { await trial.ensureOpenAccess(); onRetry() } }
                             .buttonStyle(.plain).foregroundStyle(ShopNowPage.accent)
                     }
                 }
@@ -866,7 +927,7 @@ private struct ShopPageArticleRegion: View {
                     if job.failure == .personalDailyBudget {
                         HStack(spacing: 6) {
                             Text(StoryModelError.personalDailyBudget.rawValue).foregroundStyle(ArtworkPalette.tx3)
-                            Button("用自己的密钥") { openLookupService() }
+                            Button("用自己的 API Key") { openLookupService() }
                                 .buttonStyle(.plain).foregroundStyle(ShopNowPage.accent)
                                 .accessibilityIdentifier("daily-limit-own-key")
                             Button("联系作者") { utility?.show(.contact) }
@@ -878,9 +939,9 @@ private struct ShopPageArticleRegion: View {
                             .font(.system(size: 13)).accessibilityIdentifier("discovery-update-required")
                     } else if job.failure == .serviceBudget {
                         if isCurrent {
-                            ResultFeedbackRecovery(message: StoryModelError.serviceBudget.rawValue, onRetry: onRetry, onFeedback: openFeedback)
-                        } else { statusAction(StoryModelError.serviceBudget.rawValue, action: "重查") }
-                    } else if let reason = job.failure, reason != .network {
+                            ResultFeedbackRecovery(message: DiscoveryJob.Failure.serviceBudget.line(provider: ""), onRetry: onRetry, onFeedback: openFeedback)
+                        } else { statusAction(DiscoveryJob.Failure.serviceBudget.line(provider: ""), action: "重查") }
+                    } else if let reason = job.failure, reason.isProviderSetting {
                         let provider = storySettings.preset?.name ?? ""
                         HStack(spacing: 4) {
                             Text(reason.line(provider: provider) + " ·").foregroundStyle(ArtworkPalette.tx3)
@@ -892,17 +953,20 @@ private struct ShopPageArticleRegion: View {
                         }.font(.system(size: 13)).accessibilityIdentifier("discovery-provider-failure")
                         if isCurrent { ResultFeedbackRecovery(canRetry: false, onRetry: onRetry, onFeedback: openFeedback) }
                     } else if isCurrent {
-                        let cooling = job.failures >= 2 && Date().timeIntervalSince(job.startedAt) < 1800
-                        ResultFeedbackRecovery(message: cooling ? "刚才两次都没连上，过会儿再查" : "没连上资料",
+                        // The real cause (AUDIT-1210 ⑥): 没连上网络 / 查得太频繁 / 查歌服务出错了（503）/ 这次的结果读不出来.
+                        // Held back only for passing causes; a result that could not be read can be asked for again.
+                        let cooling = job.failures >= 2 && Date().timeIntervalSince(job.startedAt) < 1800 && job.failure?.passing != false
+                        ResultFeedbackRecovery(message: cooling && job.failure == .network ? "刚才两次都没连上网络，过会儿再查" : job.failureLine ?? "这次没查成",
                             canRetry: !cooling, onRetry: onRetry, onFeedback: openFeedback)
-                    } else { statusAction("没连上资料", action: "重查") }
+                    } else { statusAction(job.failureLine ?? "这次没查成", action: "重查") }
                 case .done:
                     if job.storyResult == .notAsked {
-                        Button("查幕后 ›", action: onRetry).buttonStyle(.plain)
+                        Button("查故事 ›", action: onRetry).buttonStyle(.plain)
                             .font(.system(size: 13)).foregroundStyle(ShopNowPage.accent).accessibilityIdentifier("discovery-start")
                     } else if introductionStory != nil {
                         // A Wikipedia opening stands in for the story: one quiet line above it.
-                        Text(job.storyResult == .rejected ? "写出的幕后没通过出处核对" : "没找到有出处的幕后")
+                        // One plain line for both (AUDIT-1210 ⑦): whether a written story failed the source check is ours to know.
+                        Text("没找到有出处的故事")
                             .font(.system(size: 13)).foregroundStyle(ArtworkPalette.tx3).accessibilityIdentifier("discovery-no-story")
                         ResultFeedbackFooter(pages: research.pagesRead(entity.id, library: library),
                             deep: DeepDiveConfirmation.available(entity, hasModel: storySettings.hasKey, library: library, research: research),
@@ -918,11 +982,11 @@ private struct ShopPageArticleRegion: View {
                 default: EmptyView()
                 }
             } else if research.isContextOnly(entity.id) || research.state(entity.id) == .ready {
-                Button("查幕后和更多关联 ›", action: onRetry).buttonStyle(.plain)
+                Button("查故事和更多关联 ›", action: onRetry).buttonStyle(.plain)
                     .font(.system(size: 13)).foregroundStyle(ShopNowPage.accent).accessibilityIdentifier("discovery-start")
             } else if researchFailed {
-                if isCurrent { ResultFeedbackRecovery(message: "没连上资料", onRetry: onRetry, onFeedback: openFeedback) }
-                else { statusAction("没连上资料", action: "重查") }
+                if isCurrent { ResultFeedbackRecovery(message: "这次没查成", onRetry: onRetry, onFeedback: openFeedback) }
+                else { statusAction("这次没查成", action: "重查") }
             }
         }
         }
@@ -964,7 +1028,7 @@ private struct ShopPageArticleRegion: View {
 /// What the story slot says when a finished lookup found no story and nothing to put in the bin.
 enum NothingFound {
     static func sentence(_ entity: SeedGraph.Entity, rejected: Bool) -> String {
-        if rejected { return "找到的说法都对不上出处。" }
+        if rejected { return "没找到有出处的故事。" }
         let noun: String? = switch entity.kind {
         case .song: "这首歌"
         case .album: "这张专辑"
@@ -976,8 +1040,8 @@ enum NothingFound {
         case .manga: "这部漫画"
         case .person, .group: nil
         }
-        if let noun { return "还没有人写过" + noun + "的来历。" }
-        return "还没有人写过" + entity.title + "的幕后。"
+        if let noun { return "还没有人写过" + noun + "的故事。" }
+        return "还没有人写过" + entity.title + "的故事。"
     }
 }
 
@@ -1030,6 +1094,7 @@ private struct ShopPageMenuRegion: View {
     private var storyLoading: Bool { !isSeed && research.state(entity.id) == .loading }
     private var catalogID: WorkID { library.catalog.canonicalID(for: SeedLibraryBridge.workID(entity.id)) }
     var body: some View {
+        let _ = PerfAction.body("MenuRegion")
         let currentWork = library.catalog.work(catalogID)
         let fallbackOption: ShopPageMenu.FallbackOption? = {
             guard let platform = library.fallbackPlatform,
@@ -1161,7 +1226,7 @@ struct ShopPageMenu: View, @MainActor Equatable {
                 if canSave { item("稍后听", "clock", action: onSave).accessibilityIdentifier("now-save") }
             }
             if isLoading { item("停止查找", "stop", action: onStop).accessibilityIdentifier("lead-stop") }
-            else if canRefresh { item("重新查找", "arrow.clockwise", action: onRetry).accessibilityIdentifier("lead-refresh") }
+            else if canRefresh { item("重查", "arrow.clockwise", action: onRetry).accessibilityIdentifier("lead-refresh") }
             if canDeepDive && !isLoading { item("深挖", "magnifyingglass", action: onDeepDive).accessibilityIdentifier("lead-deep") }
             if hasSources { item("来源", "text.quote", action: onSources) }
             if let onFeedback {
@@ -1200,7 +1265,12 @@ struct ShopPageMenu: View, @MainActor Equatable {
 struct ShopLookupLinks: View {
     let entity: SeedGraph.Entity
     let lead: Lead?
+    /// `.actions`: what plays or shows the work (versions of a song, a video's pages), under the title.
+    /// `.icons`: its pages elsewhere (豆瓣, 维基百科, TMDB…) as round marks beside the title (0.5.70 (99)).
+    enum Mode { case actions, icons }
+    var mode: Mode = .actions
     @Environment(Library.self) private var library
+    @Environment(\.openURL) private var openURL
     /// Bumped when the exact pages arrive, so the buttons switch from searches to the pages.
     @State private var resolved = 0
     @State private var showsSearch = false
@@ -1213,12 +1283,31 @@ struct ShopLookupLinks: View {
     private var needsVersion: Bool { (work.isSong || work.isMusicWork) && work.appleMusicURL == nil }
     var body: some View {
         let _ = resolved
-        let links = WorkDestinations.links(entity, library: library, lead: lead)
-            HStack(spacing: 10) {
-                if needsVersion { versionButtons }
-                ForEach(Array(links.filter { !$0.search || showsSearch }.prefix(2))) { PageDestinationButton(link: $0) }
+        let all = WorkDestinations.links(entity, library: library, lead: lead)
+        // The marks beside the title are there from the start (a search mark becomes the page's own when it is found,
+        // same mark, nothing moves); only the action row waits before offering searches.
+        let links = mode == .icons ? all : all.filter { !$0.search || showsSearch }
+        Group {
+            switch mode {
+            case .actions:
+                HStack(spacing: 10) {
+                    if needsVersion { versionButtons }
+                    // A video's pages are where it is watched: they stay in the row.
+                    ForEach(Array(links.filter { $0.watch || entity.kind == .video }.prefix(2))) { PageDestinationButton(link: $0) }
+                }
+                .frame(height: 38, alignment: .leading)
+            case .icons:
+                HStack(spacing: 10) {
+                    ForEach(Array((entity.kind == .video ? [] : links.filter { !$0.watch }).prefix(2))) { link in
+                        Button { link.open(with: openURL) } label: { PageMark(title: link.title) }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel(link.search ? "在\(link.title)搜索" : link.title)
+                            .accessibilityIdentifier("lookup-" + link.title)
+                            .transition(.opacity)
+                    }
+                }
             }
-        .frame(height: 38, alignment: .leading)
+        }
         .sheet(isPresented: $choosingRecording) { RecordingPicker(entityID: entity.id) }
         .task(id: entity.id) {
             async let lookup: Void = resolveLinks()
@@ -1228,7 +1317,7 @@ struct ShopLookupLinks: View {
         }
         .task(id: "versions:" + entity.id) {
             versionsChecked = false
-            guard needsVersion, library.playbackPlatform == .apple else { return }
+            guard mode == .actions, needsVersion, library.playbackPlatform == .apple else { return }
             await RecordingVersionsStore.shared.load(work, library: library)
             withAnimation(.easeOut(duration: 0.2)) { versionsChecked = true }
         }
@@ -1271,4 +1360,32 @@ struct ShopLookupLinks: View {
     }
 }
 
+/// A site as a round mark beside a work's title, in the shop's brass like 此刻's ☆: 豆瓣's 豆, Wikipedia's W, otherwise
+/// the site's first letter (0.5.70 (99)).
+struct PageMark: View {
+    let title: String
+    var body: some View {
+        let glyph: String = switch title {
+        case "豆瓣": "豆"
+        case "维基百科": "W"
+        default: String(title.prefix(1))
+        }
+        Text(glyph)
+            .font(title == "维基百科" ? .custom("Georgia", fixedSize: 17) : .system(size: 15, weight: .semibold))
+            .foregroundStyle(ShopNowPage.accent.opacity(0.92))
+            .frame(width: 40, height: 40)
+            .background(StoryQuoteStyle.brass.opacity(0.08), in: .circle)
+            .overlay(Circle().strokeBorder(StoryQuoteStyle.brass.opacity(0.25), lineWidth: 0.9))
+            .contentShape(.circle)
+    }
+}
+
+/// One type scale for reading, on 此刻 and on every work page (0.5.70 (98)): the sizes at the system's default text size,
+/// scaled by the reader's setting (`scaled`: a @ScaledMetric whose default is 26) and kept within what the page can hold.
+enum ReadingType {
+    static func factor(_ scaled: CGFloat) -> CGFloat { min(1.45, max(0.85, scaled / 26)) }
+    static func title(_ scaled: CGFloat) -> CGFloat { (28 * factor(scaled)).rounded() }
+    static func identity(_ scaled: CGFloat) -> CGFloat { 15 * factor(scaled) }
+    static func label(_ scaled: CGFloat) -> CGFloat { 12.5 * factor(scaled) }
+}
 

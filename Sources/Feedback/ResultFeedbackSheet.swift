@@ -104,7 +104,7 @@ struct ResultFeedbackSheet: View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 6) {
                 Image(systemName: "lock.shield").font(.system(size: 11.5))
-                Text("会附上这首歌与当前结果，不含密钥").font(.system(size: 12)).fixedSize(horizontal: false, vertical: true)
+                Text("会附上这首歌与当前结果，不含 API Key").font(.system(size: 12)).fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 2)
                 Button {
                     withAnimation(.snappy(duration: 0.25)) {

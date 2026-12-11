@@ -16,6 +16,9 @@ struct SettingsView: View {
     @State private var path: [Route]
     @State private var confirmingClear = false
     @State private var cleared = false
+    #if DEBUG
+    @AppStorage(DebugRecognitionInput.preference) private var useMixingInput = false
+    #endif
     @State private var copiedUsageID = false
     @AppStorage(ConfiguredResearchTransport.widerStoryKey) private var widerStory = true
     @State private var trial = TrialAccess.shared
@@ -52,7 +55,7 @@ struct SettingsView: View {
                     .accessibilityIdentifier("settings-lookup-service")
                     Toggle("放宽故事范围", isOn: $widerStory).accessibilityIdentifier("settings-wider-story")
                 } header: { Text("查歌") } footer: {
-                    Text("这首歌查不到幕后时，改讲它所属的动画、电影、游戏或专辑。")
+                    Text("这首歌查不到故事时，改讲它所属的动画、电影、游戏或专辑。")
                 }
                 Section {
                     Picker("首选平台", selection: $library.playbackPlatform) {
@@ -71,6 +74,9 @@ struct SettingsView: View {
                     }
                     .pickerStyle(.navigationLink)
                     .accessibilityIdentifier("settings-fallback-platform")
+                    #if DEBUG
+                    Toggle("识曲使用混音输入（调试）", isOn: $useMixingInput)
+                    #endif
                     if connected {
                         LabeledContent("Apple Music", value: "已连接，" + AccountStorefront.name(library.country))
                             .accessibilityIdentifier("settings-apple-music")

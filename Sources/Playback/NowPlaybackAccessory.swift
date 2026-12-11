@@ -24,6 +24,7 @@ struct NowPlaybackAccessory: View {
     var domesticRecord: SeedGraph.Entity? = nil
     var onListen: () -> Void = {}
     var body: some View {
+        let _ = PerfAction.body("NowPlaybackAccessory")
         Group {
             if library.playbackPlatform != .apple { domesticBar } else { player }
         }
@@ -40,7 +41,8 @@ struct NowPlaybackAccessory: View {
                         .overlay(Circle().strokeBorder(Color(red: 1, green: 0.96, blue: 0.88).opacity(0.18), lineWidth: 0.8))
                     VStack(alignment: .leading, spacing: 2) {
                         Text(record.title).font(.system(size: 14, weight: .semibold)).accessibilityIdentifier("now-playback-title")
-                        Text(["手上这张", record.subtitle].filter { !$0.isEmpty }.joined(separator: " · "))
+                        // The maker only (0.5.70): 「手上这张」 was the label anson threw out on 11-17 (a caption that explains).
+                        Text(record.subtitle)
                             .font(.system(size: 12)).foregroundStyle(.secondary)
                     }.lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
                 }

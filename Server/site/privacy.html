@@ -4,16 +4,18 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>隐私说明 · 番外</title>
-<meta name="theme-color" content="#17130e">
+<meta name="theme-color" content="#16110d">
 <link rel="icon" href="assets/icon-180.png">
 <link rel="stylesheet" href="site.css">
 </head>
-<body>
-<header class="wrap top">
-  <a class="mark" href="/"><img src="assets/icon-180.png" alt="" width="36" height="36">番外</a>
-  <nav><a href="/privacy" aria-current="page">隐私</a><a href="/support">使用和反馈</a></nav>
+<body class="doc">
+<header class="wood band">
+  <div class="bar wrap">
+    <a class="mark" href="/"><img src="assets/icon-180.png" alt="" width="30" height="30">番外</a>
+    <nav aria-label="站点"><a class="nav-link" href="/privacy" aria-current="page">隐私</a><a class="nav-link" href="/support">帮助</a><a class="nav-link" href="https://github.com/ansonlianson/fanwai">GitHub</a><a class="btn btn-small" href="/#waitlist">申请测试</a></nav>
+  </div>
 </header>
-<main class="wrap page">
+<main class="paper"><div class="wrap page">
   <h1>隐私说明</h1>
   <p class="dated">2026 年 12 月 8 日</p>
 
@@ -42,7 +44,7 @@
   <p>填写自己的 API Key 后优先使用你选的服务，查歌请求从手机直达服务商，不经过番外的官方中转。结果反馈和你允许分享的收藏案例分别按下节处理。</p>
 
   <h2>匿名使用统计</h2>
-  <p>为了知道番外哪里好用、哪里让人用不下去，App 会记录一些匿名的使用次数，攒成一批发到番外在香港的服务器：打开 App、开始和查完一首歌（结果是有故事、只有关联、什么都没找到还是失败，找到几张关联卡片，以及大致用了几秒）、读了故事全文、点开关联作品、进关系图和在图里走了几步、分享、收藏、去音乐平台听（哪个平台、是直接打开这首还是复制歌名去搜）、提交反馈（选了几个原因、有没有写说明，不含内容）、看到更新说明，以及从哪个入口打开（直接打开、小组件或控制中心按钮、灵动岛、链接）。</p>
+  <p>为了知道番外哪里好用、哪里让人用不下去，App 会记录一些匿名的使用次数，攒成一批发到番外在香港的服务器：打开 App、开始和查完一首歌（结果是有故事、只有关联、什么都没找到还是失败，找到几张关联卡片，以及大致用了几秒）、读了故事全文、点开关联作品、进关系图和在图里走了几步、分享、收藏、去音乐平台听（哪个平台、是直接打开这首还是复制歌名去搜）、提交反馈（选了几个原因、有没有写说明，不含内容）、看到更新说明、听歌识曲的结果（认出、没认出还是出错，出错时的错误代码，当时声音从手机外放还是耳机出来，从按钮还是快捷方式开始），以及从哪个入口打开（直接打开、小组件或控制中心按钮、灵动岛、链接）。</p>
   <p>这些记录<strong>不包含歌名、歌手、作品名、故事内容、搜索词或任何你输入的文字</strong>，也不包含 API Key、体验码或 IP。服务器只保存随机安装编号的摘要，用来计算「第二天有没有回来」这类留存数字；它和「使用编号」、结果反馈、收藏案例互不关联。记录保留 90 天。</p>
   <p>设置 →「隐私」→「匿名使用统计」可以随时关闭；关闭后不再记录，未发送的记录会清除。</p>
 
@@ -66,7 +68,7 @@
   <p>内测版通过 Apple 的 TestFlight 分发。崩溃记录和你主动提交的反馈（截屏和文字）由 Apple 收集后转给开发者，规则见 Apple 的 TestFlight 条款。</p>
 
   <h2>申请测试时</h2>
-  <p>在首页「申请测试」填的称呼、邮箱、听歌平台和留言，存在番外在香港的服务器上，只用来给你发 TestFlight 邀请，不做别的用途。想删掉，按「<a href="/support">使用和反馈</a>」页上的联系方式写信说一声。网络地址的摘要只在内存里留一小时，用来防止重复提交。</p>
+  <p>在首页「申请测试」填的称呼、邮箱、听歌平台、从哪里知道番外和留言，以及你是从哪个网站或带标记的链接（比如 fanwai.xyz/?from=xxx）点进申请页的（这个来源在本次访问里记在浏览器的会话存储中，关掉页面就清除），存在番外在香港的服务器上，用于处理申请并发送 TestFlight 邀请。通过邮箱定向参加测试后，作者可在测试员列表中按照申请称呼和邮箱，查看 Apple 提供的安装构建、会话次数、崩溃和反馈次数，用于改进测试体验和挑选访谈对象。公开链接加入时，测试员列表通常没有邮箱。通过 TestFlight 主动提交的截图、评语和崩溃反馈会由 Apple 提供给作者查看。App 内的匿名统计与官方查询用量仍按前文所述分别记录。想删掉，按「<a href="/support">使用和反馈</a>」页上的联系方式写信说一声。网络地址的摘要只在内存里留一小时，用来防止重复提交。</p>
 
   <h2>这个网站</h2>
   <p>公开介绍、隐私和使用说明是静态网页，不放 Cookie，不加载第三方脚本，不保存访问日志。开发者管理区另有登录 Cookie，仅用于管理身份验证，不用于追踪访客。</p>
@@ -76,9 +78,12 @@
 
   <h2>有变化时</h2>
   <p>这份说明改动时，会更新上面的日期。</p>
-</main>
-<footer>
-  <div class="wrap"><a href="/privacy">隐私说明</a><a href="/support">使用和反馈</a><a href="https://fanwai.xyz/support">支持页</a><span>番外 2026</span></div>
+</div></main>
+<footer class="wood">
+  <div class="foot wrap">
+    <p>番外 © 2026 anson</p>
+    <nav aria-label="页脚"><a href="/privacy">隐私说明</a><a href="/support">使用和反馈</a><a href="https://github.com/ansonlianson/fanwai">GitHub</a></nav>
+  </div>
 </footer>
 </body>
 </html>

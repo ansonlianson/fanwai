@@ -6,8 +6,6 @@ import CoreText
 final class DesignFonts {
     static let shared = DesignFonts()
     nonisolated static let songti = "STSongti-SC-Bold"
-    nonisolated static let songtiRegular = "STSongti-SC-Regular"
-    static var ledeName: String { UIFont(name: songtiRegular, size: 19) == nil ? "PingFangSC-Regular" : songtiRegular }
     static var editorialName: String { shared.songtiAvailable ? songti : "PingFangSC-Semibold" }
     private(set) var songtiAvailable = UIFont(name: songti, size: 23) != nil
     private(set) var attempted = false
@@ -19,7 +17,7 @@ final class DesignFonts {
     }
 
     nonisolated private static func matchFont() {
-        let descriptors = [Self.songti, Self.songtiRegular].map {
+        let descriptors = [Self.songti].map {
             CTFontDescriptorCreateWithAttributes([kCTFontNameAttribute: $0] as CFDictionary)
         }
         CTFontDescriptorMatchFontDescriptorsWithProgressHandler(descriptors as CFArray, nil) { state, _ in

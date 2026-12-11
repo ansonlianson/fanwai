@@ -43,8 +43,15 @@ final class CatalogStore {
     @ObservationIgnored private let cacheURL: URL?
     @ObservationIgnored private var loaded = Set<WorkID>()
     @ObservationIgnored private var tasks: [WorkID: Task<Void, Never>] = [:]
-    @ObservationIgnored private var aliases: [WorkID: WorkID] = [WorkID(rawValue: "editorial:hikaru-utada")!: .utada]
-    @ObservationIgnored private var identityIndex: [CatalogIdentity: WorkID] = [:]
+    @ObservationIgnored private var aliases: [WorkID: WorkID] = [WorkID(rawValue: "editorial:hikaru-utada")!: .utada] {
+        didSet { if !canonicalMemo.isEmpty { canonicalMemo.removeAll(keepingCapacity: true) } }
+    }
+    @ObservationIgnored private var identityIndex: [CatalogIdentity: WorkID] = [:] {
+        didSet { if !canonicalMemo.isEmpty { canonicalMemo.removeAll(keepingCapacity: true) } }
+    }
+    /// `canonicalID(for:)` is asked for every card, row and relation on every pass over a page, and each answer
+    /// split the ID's text and walked the aliases again. Kept until either table it is read from changes (0.5.70).
+    @ObservationIgnored private var canonicalMemo: [WorkID: WorkID] = [:]
     @ObservationIgnored private var cacheWriteBlocked = false
     @ObservationIgnored private var saveTask: Task<Void, Never>?
     @ObservationIgnored private var diskTask: Task<Void, Never>?
@@ -825,6 +832,12 @@ final class CatalogStore {
     }
 
     func canonicalID(for id: WorkID) -> WorkID {
+        if let known = canonicalMemo[id] { return known }
+        let result = resolveCanonicalID(for: id)
+        canonicalMemo[id] = result
+        return result
+    }
+    private func resolveCanonicalID(for id: WorkID) -> WorkID {
         let resolved = Self.resolve(id, aliases: aliases)
         if let identity = Self.identity(fromAppleID: resolved), let known = identityIndex[identity] { return known }
         if resolved.rawValue.hasPrefix("bangumi:subject:"), let number = resolved.rawValue.split(separator: ":").last,
@@ -1313,11 +1326,11 @@ final class CatalogStore {
         return String(raw.drop(while: { $0 == "0" }))
     }
 
+    nonisolated private static let appleKinds = ["song": "歌曲", "album": "专辑", "artist": "创作者", "feature-movie": "电影", "ebook": "书籍", "music-video": "演奏视频"]
     nonisolated private static func identity(fromAppleID id: WorkID) -> CatalogIdentity? {
         let parts = id.rawValue.split(separator: ":", omittingEmptySubsequences: false)
         guard parts.count == 3, parts[0] == "apple", let n = number(String(parts[2])) else { return nil }
-        let kinds = ["song": "歌曲", "album": "专辑", "artist": "创作者", "feature-movie": "电影", "ebook": "书籍", "music-video": "演奏视频"]
-        return kinds[String(parts[1])].map { CatalogIdentity(kind: $0, number: n) }
+        return appleKinds[String(parts[1])].map { CatalogIdentity(kind: $0, number: n) }
     }
 
     // Source identity extraction is deliberately separate from user link import.
@@ -1404,7 +1417,7 @@ final class CatalogStore {
         return Work(id: id, title: item.title, creator: item.creator, kind: item.kind, art: ArtworkLocation.stored(item.art), detail: item.detail, url: item.url,
                     linkedAlbumID: item.albumID.map(canonical), linkedCreatorIDs: item.creatorIDs.map(canonical).filter { seen.insert($0).inserted },
                     catalogID: item.catalogID, storeCountry: item.storeCountry, knowledgeID: item.knowledgeID,
-                    knowledgeIdentitySource: item.knowledgeIdentitySource, versionSearchQuery: item.versionSearchQuery, releaseDate: item.releaseDate, editorialNotes: item.editorialNotes, catalogSource: item.catalogSource, catalogFetchedAt: item.catalogFetchedAt, catalogTrack: item.catalogTrack, resolvedRegion: item.resolvedRegion, regionOrigin: item.regionOrigin, catalogTrackCount: item.catalogTrackCount, bangumiID: item.bangumiID, seriesIDs: item.seriesIDs, discovery: item.discovery, publicIdentifiers: item.publicIdentifiers, platformRecording: item.platformRecording)
+                    knowledgeIdentitySource: item.knowledgeIdentitySource, versionSearchQuery: item.versionSearchQuery, releaseDate: item.releaseDate, editorialNotes: item.editorialNotes, catalogSource: item.catalogSource, catalogFetchedAt: item.catalogFetchedAt, catalogTrack: item.catalogTrack, resolvedRegion: item.resolvedRegion, regionOrigin: item.regionOrigin, catalogTrackCount: item.catalogTrackCount, bangumiID: item.bangumiID, seriesIDs: item.seriesIDs, discovery: item.discovery, publicIdentifiers: item.publicIdentifiers, platformRecording: item.platformRecording, recognizedSong: item.recognizedSong)
     }
 
     nonisolated private static func combine(_ current: Work, with incoming: Work, incomingWasApple: Bool, identicalCatalog: Bool) -> Work {
@@ -1437,7 +1450,7 @@ final class CatalogStore {
                     catalogTrack: current.catalogTrack ?? (identicalCatalog ? incoming.catalogTrack : nil),
                     resolvedRegion: incoming.resolvedRegion ?? current.resolvedRegion, regionOrigin: incoming.regionOrigin ?? current.regionOrigin,
                     catalogTrackCount: current.catalogTrackCount ?? incoming.catalogTrackCount,
-                    bangumiID: current.bangumiID ?? incoming.bangumiID, seriesIDs: incoming.seriesIDs ?? current.seriesIDs, discovery: DiscoveryCore.mergeMetadata(current.discovery, incoming.discovery), publicIdentifiers: current.publicIdentifiers ?? incoming.publicIdentifiers, platformRecording: current.platformRecording ?? incoming.platformRecording)
+                    bangumiID: current.bangumiID ?? incoming.bangumiID, seriesIDs: incoming.seriesIDs ?? current.seriesIDs, discovery: DiscoveryCore.mergeMetadata(current.discovery, incoming.discovery), publicIdentifiers: current.publicIdentifiers ?? incoming.publicIdentifiers, platformRecording: current.platformRecording ?? incoming.platformRecording, recognizedSong: incoming.recognizedSong ?? current.recognizedSong)
     }
 
     nonisolated private static func validKnowledgeIdentity(_ work: Work) -> Bool {

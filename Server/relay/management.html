@@ -14,18 +14,49 @@
 #installation-dialog{width:min(760px,calc(100vw - 32px));max-height:90dvh;overflow:auto}.installation-flags{display:flex;gap:20px;flex-wrap:wrap}.installation-flags label{display:flex;align-items:center;gap:7px}#installation-days td{padding:9px 12px;font-size:12px}.tabs button{padding-left:14px;padding-right:14px}@media(max-width:760px){.tabs button{padding:7px 8px}#installation-days tr{padding:12px;gap:5px}#installation-days td:first-child{font-weight:600}#installation-days td{padding:0}}
 .lead{font:500 17px/1.6 -apple-system,"PingFang SC",sans-serif;margin:4px 0 0;max-width:46em}.stat .q{font-size:13px;color:var(--ink)}.bar{display:flex;height:14px;border-radius:7px;overflow:hidden;margin:12px 0 10px;background:var(--inset)}.bar i{display:block;background:var(--c)}.legend{display:flex;gap:22px;flex-wrap:wrap;font-size:13px}.legend span:before{content:"";display:inline-block;width:9px;height:9px;border-radius:2px;margin-right:7px;background:var(--c)}.c-story{--c:#35664c}.c-rel{--c:#b98b4c}.c-none{--c:#c9c1b4}.c-fail{--c:#ae4938}.c-other{--c:#85837e}.unripe{color:#b3aa9c}.unripe small{margin-left:6px;font-size:11px}.result{display:inline-block;padding:2px 8px;border-radius:6px;font-size:12px;white-space:nowrap}.r-story{background:#e3eee6;color:#35664c}.r-fail{background:#f6e1dc;color:#ae4938}.r-wait{background:#f3ead9;color:#8c693f}.r-none{background:#eee9df;color:#766e63}.steps{font-size:13px;color:var(--ink);line-height:1.7}.steps b{font-weight:500;color:var(--red)}.block{margin-top:34px}.block h2{margin-bottom:4px}.block .muted{margin-bottom:12px}td.n{white-space:nowrap}
 .badges{display:flex;gap:5px;flex-wrap:wrap}.badge.kind-dev{background:var(--soft);color:var(--accent)}.badge.kind-legacy{background:var(--inset);color:var(--muted)}.badge.wait{background:#f3ead9;color:#8c693f}#testflight-url{max-width:none;width:min(460px,70vw)}.wl-note{max-width:300px;white-space:pre-wrap;overflow-wrap:anywhere;font-size:12px;color:var(--muted)}td small.copied{color:var(--green)}
+
+#waitlist-panel .muted,#waitlist-panel small,#waitlist-panel th{color:#6c6359}#waitlist-panel .wl-table th{font-size:12px}
+/* Application processing shares the existing paper palette and table rhythm. */
+#waitlist-panel .wl-overview{display:flex;align-items:baseline;justify-content:space-between;gap:12px;flex-wrap:wrap;margin:24px 0 12px}#waitlist-summary{font-size:14px;margin:0;font-variant-numeric:tabular-nums}#invite-connection{margin:0}.wl-toolbar{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:14px 0 18px}.wl-select{display:flex;align-items:center;gap:8px;font-size:13px;color:var(--ink);padding:8px 0;margin-right:6px}.wl-select input,.wl-choice input{width:18px;height:18px;accent-color:var(--accent);margin:0;cursor:pointer}.wl-table th,.wl-table td{padding:14px 12px}.wl-table .wl-choice{width:40px;text-align:center}.wl-table .wl-contact{overflow-wrap:anywhere;max-width:240px}.wl-table .wl-person{min-width:100px}.wl-table .wl-note{max-width:230px;overflow-wrap:anywhere;white-space:pre-wrap}.wl-table .wl-invitation{min-width:116px;max-width:210px}.wl-table .wl-invitation small{font-size:12px;line-height:1.5}.wl-table .wl-actions{min-width:140px}.wl-table .wl-actions .actions{gap:6px}.wl-backup{margin:24px 0 12px;padding:14px 0}.wl-backup summary{cursor:pointer;font-size:12px;color:var(--muted)}.wl-backup input{min-width:min(340px,70vw)}#waitlist-panel input{caret-color:var(--accent)}#waitlist-panel ::selection{background:var(--soft)}#waitlist-panel tr:has(input:checked){background:#f6f0e5}
+@media(max-width:760px){#waitlist-panel .intro{gap:12px}#waitlist-panel .intro p{max-width:32em}.wl-toolbar{gap:8px}.wl-toolbar .wl-select{flex-basis:100%;margin:0}.wl-toolbar button{padding:11px 12px;font-size:12px}#waitlist-selection{flex-basis:100%}.wl-table tr{grid-template-columns:24px minmax(0,1fr);gap:10px 12px;padding:18px 16px}.wl-table td{padding:0;grid-column:2!important;min-width:0;max-width:none!important}.wl-table .wl-choice{grid-column:1!important;grid-row:1;display:block;width:24px;padding-top:3px}.wl-table .wl-person{grid-row:1;display:block;font-size:14px}.wl-table .wl-contact{font-size:13px}.wl-table .wl-platform{color:var(--muted)}.wl-table .wl-note:empty{display:none}.wl-table .wl-decision,.wl-table .wl-invitation{display:flex;gap:8px;align-items:baseline;flex-wrap:wrap}.wl-table .wl-decision::before{content:'审批';font-size:11px;color:var(--muted)}.wl-table .wl-invitation::before{content:'邀请';font-size:11px;color:var(--muted)}.wl-table .wl-actions .actions{display:flex;gap:8px;margin-top:4px}.wl-table .wl-actions button{padding:10px 12px;min-height:40px}.wl-table td small{margin-top:2px}.wl-overview{gap:6px!important}.wl-backup{margin-bottom:6px}.wl-backup form{margin-top:12px}}
+.kpis{grid-template-columns:repeat(5,1fr)}.stat .delta-up{color:var(--green)}.stat .delta-down{color:var(--red)}.chart svg{display:block;width:100%;height:auto;overflow:visible}.chart text{font:11px -apple-system,"PingFang SC",sans-serif;fill:var(--muted)}.chart .v{fill:var(--ink);font-weight:600}.chart-head{display:flex;align-items:baseline;justify-content:space-between;gap:12px;flex-wrap:wrap}.chart-head h2{margin:0}.key{display:flex;gap:16px;flex-wrap:wrap;font-size:12px;color:var(--muted)}.key span:before{content:"";display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:6px;vertical-align:-1px;background:var(--c)}.key .k-week:before{height:2px;vertical-align:3px;border-radius:1px}.k-old{--c:#35664c}.k-new{--c:#a9c3b0}.k-week{--c:#8c693f}#r-activity{margin-top:14px}.two{display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,1fr);gap:40px}.funnel{display:grid;gap:4px;margin-top:6px}.f-row{display:grid;grid-template-columns:104px minmax(0,1fr) 96px;align-items:center;gap:12px;padding:6px 0;font-size:13px}.f-bar{height:24px;border-radius:5px;background:var(--inset);overflow:hidden}.f-bar i{display:block;height:100%;background:#35664c;border-radius:5px}.f-num{text-align:right;font-variant-numeric:tabular-nums}.f-num small{color:var(--muted);margin-left:4px;font-size:11px}.table-box.scroll{overflow-x:auto}.cohort-table{font-variant-numeric:tabular-nums}.cohort-table th,.cohort-table td{padding:9px 8px;text-align:center;white-space:nowrap}.cohort-table th:first-child,.cohort-table td:first-child{text-align:left;padding-left:16px}.cohort-table td.size{color:var(--muted)}.cohort-table .cell{display:block;min-width:50px;padding:5px 0;border-radius:5px;font-size:12px}.cohort-table .cell.later{background:repeating-linear-gradient(135deg,transparent 0 5px,#efe9de 5px 6px)}.cohort-table tr.avg td{background:#f6f2ea;font-weight:600}.cohort-table tr.pre td:first-child{color:var(--muted)}.cohort-table tr.pre small{display:block;font-size:10px;font-weight:400}.churn-more{margin-top:10px;font-size:12px}
+@media(max-width:1100px){.two{grid-template-columns:1fr;gap:0}.kpis{grid-template-columns:repeat(3,1fr)}.kpis .stat:nth-child(3){border-right:0}.kpis .stat:nth-child(n+4){border-top:1px solid var(--line)}.kpis .stat:nth-child(4){padding-left:0}}
+@media(max-width:760px){.cohort-table{display:table!important;width:auto;min-width:100%}.cohort-table thead{display:table-header-group!important}.cohort-table tbody{display:table-row-group!important}.cohort-table tr{display:table-row!important;padding:0!important}.cohort-table th,.cohort-table td{display:table-cell!important;padding:8px 5px!important;border-top:1px solid var(--line)!important;font-size:12px}.cohort-table th:first-child,.cohort-table td:first-child{padding-left:12px!important;position:sticky;left:0;background:var(--surface);z-index:1}.cohort-table tr.avg td:first-child{background:#f6f2ea}.cohort-table .cell{min-width:42px}.kpis{grid-template-columns:repeat(2,1fr)}.kpis .stat{border-right:1px solid var(--line)!important;border-top:1px solid var(--line);padding:12px 12px}.kpis .stat:nth-child(odd){padding-left:0}.kpis .stat:nth-child(even){border-right:0!important;padding-left:12px}.kpis .stat:nth-child(-n+2){border-top:0}.kpis .stat{border-bottom:0!important}.f-row{grid-template-columns:84px minmax(0,1fr) 78px;gap:8px}}
+.wl-sources{margin:6px 0 18px;padding:16px 0 4px;border-top:1px solid var(--line)}.wl-sources h2{font-size:15px;margin:0 0 2px}.wl-sources .bar{max-width:720px}.wl-table .wl-source{max-width:170px;overflow-wrap:anywhere}.wl-table .wl-source.unanswered{color:#b3aa9c}.wl-table .wl-source small{font-size:11px;white-space:normal;overflow-wrap:anywhere;max-width:160px}.wl-source-list{gap:8px 10px;margin:4px 0 8px}.wl-source-list span{background:var(--surface);border:1px solid var(--line);border-radius:14px;padding:3px 10px}.wl-source-list span:before{display:none}
+@media(max-width:760px){.wl-table .wl-source{max-width:none;color:var(--muted)}.wl-table .wl-source::before{content:'来源 ';font-size:11px}}
+.tf-tools{display:flex;flex-wrap:wrap;align-items:center;gap:8px}.tf-tools input{min-width:0;max-width:100%;width:19rem}.tf-table{font-variant-numeric:tabular-nums}.tf-table td small,.tf-table td strong{display:block}.tf-table td small{color:var(--muted);overflow-wrap:anywhere}.tf-table td:nth-child(2){font-weight:700}.tf-entry{padding:16px 0;border-bottom:1px solid var(--line);overflow-wrap:anywhere}.tf-entry header{position:static;background:transparent;border:0;display:flex;gap:12px;flex-wrap:wrap;align-items:baseline}.tf-entry p{white-space:pre-wrap;margin:6px 0}.tf-entry a{color:#695034;text-decoration:underline;margin-right:12px}.tf-entry small{color:var(--muted)}#tf-edit label{display:block;margin:10px 0}#tf-edit .wl-select{display:flex}#tf-submissions{margin-bottom:3rem}.tf-compact{display:none}
+@media(max-width:720px){.tabs{max-width:100%;overflow-x:auto;min-width:0}.tf-tools input{flex:1 0 100%;width:100%}.tf-table{display:block;min-width:0!important;width:100%}.tf-table thead{display:none}.tf-table tbody{display:block}.tf-table tr{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:start;padding:12px;gap:4px 12px;border-bottom:1px solid var(--line)}.tf-table td{border:0!important;padding:0!important;min-width:0;white-space:normal;width:auto!important}.tf-table td:first-child{grid-column:1;grid-row:1/3}.tf-table td:nth-child(2){grid-column:2;grid-row:1;text-align:right}.tf-table td:nth-child(3),.tf-table td:nth-child(4){display:none}.tf-table td:nth-child(5){grid-column:1;grid-row:3;color:var(--muted)}.tf-table td:nth-child(6){grid-column:2;grid-row:2/4;text-align:right}.tf-compact{display:inline}.tf-table td:nth-child(2):after{content:' 次会话';font-weight:400}.tf-table td small{font-size:12px}}
 </style></head><body>
 <section id="login" class="login"><div class="brand-disc" aria-hidden="true"></div><h1>番外 · 管理后台</h1><p class="muted">登录后查看安装用量、预算和结果反馈。</p><form id="login-form"><label>管理口令<input id="password" type="password" autocomplete="current-password" required></label><button class="primary">登录</button><div id="login-error" class="error" role="alert"></div></form></section>
-<div id="app" hidden><header><div class="wrap top"><div class="brand"><span class="brand-disc" aria-hidden="true"></span>番外 <small>管理工作台</small></div><nav class="tabs" role="tablist" aria-label="管理内容"><button id="tab-feedback" role="tab" aria-selected="true" aria-controls="feedback-panel">结果反馈 <span id="tab-feedback-count" class="count">0</span></button><button id="tab-installations" role="tab" aria-selected="false" aria-controls="installations-panel">安装用量</button><button id="tab-retention" role="tab" aria-selected="false" aria-controls="retention-panel">留存</button><button id="tab-waitlist" role="tab" aria-selected="false" aria-controls="waitlist-panel">申请 <span id="tab-waitlist-count" class="count">0</span></button></nav><div class="top-right"><span class="sync"><span class="status-dot"></span><span id="global-sync">正在同步</span></span><button id="logout" class="quiet">退出</button></div></div></header><main class="wrap">
+<div id="app" hidden><header><div class="wrap top"><div class="brand"><span class="brand-disc" aria-hidden="true"></span>番外 <small>管理工作台</small></div><nav class="tabs" role="tablist" aria-label="管理内容"><button id="tab-feedback" role="tab" aria-selected="true" aria-controls="feedback-panel">结果反馈 <span id="tab-feedback-count" class="count">0</span></button><button id="tab-installations" role="tab" aria-selected="false" aria-controls="installations-panel">安装用量</button><button id="tab-retention" role="tab" aria-selected="false" aria-controls="retention-panel">留存</button><button id="tab-waitlist" role="tab" aria-selected="false" aria-controls="waitlist-panel">申请 <span id="tab-waitlist-count" class="count">0</span></button><button id="tab-testers" role="tab" aria-selected="false" aria-controls="testers-panel">测试员</button></nav><div class="top-right"><span class="sync"><span class="status-dot"></span><span id="global-sync">正在同步</span></span><button id="logout" class="quiet">退出</button></div></div></header><main class="wrap">
+<section id="testers-panel" role="tabpanel" aria-labelledby="tab-testers" hidden>
+  <div class="intro section-head"><h1>测试员活跃排行</h1><button id="tf-refresh">刷新</button></div>
+  <div class="tf-tools"><input id="tf-search" type="search" aria-label="查找测试员" placeholder="搜索称呼、邮箱或备注"><select id="tf-period" aria-label="统计时段"><option value="Week">近 7 天</option><option value="Month">近 30 天</option></select><select id="tf-filter" aria-label="测试员范围"><option value="external">外部测试员</option><option value="waitlist">申请名单</option><option value="email">有邮箱</option><option value="planned">待采访</option><option value="all">含内部及已排除</option></select></div>
+  <p id="tf-info" class="footer" role="status">正在读取 Apple 数据…</p>
+  <div class="table-box"><table class="tf-table"><thead><tr><th>测试员</th><th>会话次数 ↓</th><th>反馈</th><th>崩溃</th><th>安装状态／构建</th><th>采访</th></tr></thead><tbody id="tf-people"></tbody></table></div>
+</section>
 <section id="retention-panel" role="tabpanel" aria-labelledby="tab-retention" hidden>
-  <div class="intro section-head"><div><h1>留存</h1><p id="r-lead" class="lead">正在更新…</p></div><button id="retention-refresh">刷新</button></div>
-  <section class="stats" aria-label="留存概览"><div class="stat"><span class="q">最近 7 天打开过</span><strong id="r-active">—</strong><span id="r-installs">—</span></div><div class="stat"><span class="q">装了以后查过歌</span><strong id="r-lookup">—</strong><span id="r-lookup-share">—</span></div><div class="stat"><span class="q">读到过故事</span><strong id="r-story">—</strong><span id="r-story-share">—</span></div><div class="stat"><span class="q">隔天以后又回来</span><strong id="r-back">—</strong><span id="r-back-share">—</span></div></section>
+  <div class="intro section-head"><div><h1>留存</h1><p id="r-since" class="muted">正在更新…</p></div><button id="retention-refresh">刷新</button></div>
+  <section class="stats kpis" aria-label="留存概览">
+    <div class="stat"><span class="q">今天活跃</span><strong id="k-dau">—</strong><span id="k-dau-d">—</span></div>
+    <div class="stat"><span class="q">近 7 天活跃</span><strong id="k-wau">—</strong><span id="k-wau-d">—</span></div>
+    <div class="stat"><span class="q">近 7 天新增</span><strong id="k-new">—</strong><span id="k-new-d">—</span></div>
+    <div class="stat"><span class="q">次日留存</span><strong id="k-d1">—</strong><span id="k-d1-n">—</span></div>
+    <div class="stat"><span class="q">7 日留存</span><strong id="k-d7">—</strong><span id="k-d7-n">—</span></div>
+  </section>
+  <section class="block"><div class="chart-head"><h2>每天活跃的设备</h2><div class="key"><span class="k-old">之前就有的</span><span class="k-new">当天第一次出现的</span><span class="k-week">近 7 天活跃</span></div></div>
+    <div id="r-activity" class="chart" role="img" aria-label="每天活跃的设备"></div></section>
+  <div class="two">
+    <section class="block"><h2>留存曲线</h2><p class="muted">新装的设备里，第 N 天又打开番外的比例。点是空心的，说明那天的样本还不到 10 台。</p><div id="r-curve" class="chart" role="img" aria-label="留存曲线"></div></section>
+    <section class="block"><h2>用到了哪一步</h2><p class="muted">装过番外的设备里，做到每一步的台数，括号里是占第一步的比例。</p><div id="r-funnel" class="funnel"></div></section>
+  </div>
+  <section class="block"><h2>每批新设备的留存</h2><p class="muted">按第一次打开的那天分组。格子里是第 N 天又打开的比例，颜色越深越高；鼠标停在格子上能看到台数。空格表示那天还没到。</p>
+    <div class="table-box scroll"><table class="cohort-table"><thead id="r-cohort-head"></thead><tbody id="r-cohorts"></tbody></table><div id="retention-empty" class="empty" hidden>还没有数据</div></div></section>
   <section class="block"><h2>查歌结果</h2><p id="r-outcome-total" class="muted">—</p><div id="r-bar" class="bar"></div><div id="r-legend" class="legend"></div></section>
-  <section class="block"><h2>新装的设备有没有回来</h2><p class="muted">按第一次打开那天分组。灰色的还没到时间，数字会再涨。</p>
-  <div class="table-box"><table><thead><tr><th>哪天装的</th><th>装了几台</th><th>第二天又打开</th><th>一周内又打开过</th></tr></thead><tbody id="retention-cohorts"></tbody></table><div id="retention-empty" class="empty" hidden>还没有数据（新版装上后开始记录）</div></div></section>
   <section class="block"><h2>没再回来的设备</h2><p id="r-churn-summary" class="muted">—</p>
-  <div class="table-box"><table><thead><tr><th>设备</th><th>用了多久</th><th>最后一次查歌</th><th>走之前做了什么</th></tr></thead><tbody id="retention-churned"></tbody></table><div id="retention-churned-empty" class="empty" hidden>还没有三天以上没回来的设备</div></div></section>
-  <p class="footer" style="margin:28px 0 60px">只记打开、查歌、读故事这类动作，没有歌名，保留 90 天。<span id="retention-sync"></span></p>
+  <div class="table-box"><table><thead><tr><th>设备</th><th>用了多久</th><th>最后一次查歌</th><th>走之前做了什么</th></tr></thead><tbody id="retention-churned"></tbody></table><div id="retention-churned-empty" class="empty" hidden>还没有三天以上没回来的设备</div></div>
+  <button id="r-churn-more" class="quiet churn-more" hidden></button></section>
+  <p class="footer" style="margin:28px 0 60px">一台设备算一次安装，只记打开、查歌、读故事这类动作，没有歌名，保留 90 天。留存是「第 N 天当天又打开」的比例，只算第 N 天已经过完的设备，今天的要明天才算进来。<span id="retention-sync"></span></p>
 </section>
 <section id="installations-panel" role="tabpanel" aria-labelledby="tab-installations" hidden>
   <div class="intro section-head"><div><h1>安装用量</h1><p class="muted">按匿名使用编号查看。朋友主动提供编号后，可以添加备注。</p></div><button id="access-refresh">刷新</button></div>
@@ -39,16 +70,24 @@
   <p id="access-sync" class="footer" role="status">正在更新…</p>
 </section>
 <section id="waitlist-panel" role="tabpanel" aria-labelledby="tab-waitlist" hidden>
-  <div class="intro section-head"><div><h1>申请</h1><p class="muted">首页「申请测试」收到的申请。通过时会复制一段带 TestFlight 链接的话，发到对方邮箱。</p></div><button id="waitlist-refresh">刷新</button></div>
-  <section class="settings"><form id="testflight-form"><label>TestFlight 链接<input id="testflight-url" type="url" maxlength="300" placeholder="https://testflight.apple.com/join/…" spellcheck="false"></label><button class="primary">保存链接</button></form></section>
-  <div class="table-box"><table><thead><tr><th>时间</th><th>称呼</th><th>邮箱</th><th>平时用什么听歌</th><th>留言</th><th>状态</th><th>操作</th></tr></thead><tbody id="waitlist-rows"></tbody></table><div id="waitlist-empty" class="empty" hidden>还没有申请</div></div>
+  <div class="intro section-head"><div><h1>申请</h1><p class="muted">选中申请后，通过并发送 Apple 定向邀请。已加入的测试者会自动收到后续版本。</p></div><button id="waitlist-refresh">刷新</button></div>
+
+  <div class="wl-overview"><p id="waitlist-summary" role="status"></p><p id="invite-connection" class="muted"></p></div>
+  <div id="waitlist-sources" class="wl-sources" aria-label="从哪里来"></div>
+  <div class="wl-toolbar"><label class="wl-select"><input id="waitlist-all" type="checkbox">全选待邀请</label><button id="waitlist-batch" class="primary" disabled>通过并邀请</button><button id="waitlist-check">同步 Apple 状态</button><span id="waitlist-selection" class="muted" role="status"></span></div>
+  <p id="invite-error" class="error" role="alert" hidden></p>
+  <div class="table-box"><table class="wl-table"><thead><tr><th aria-label="选择"></th><th>称呼／申请时间</th><th>邮箱</th><th>听歌平台</th><th>从哪里来</th><th>留言</th><th>审批</th><th>Apple 邀请</th><th>操作</th></tr></thead><tbody id="waitlist-rows"></tbody></table><div id="waitlist-empty" class="empty" hidden>还没有申请</div></div>
+  <details class="settings wl-backup"><summary>手动邀请备用</summary><form id="testflight-form"><label>TestFlight 链接<input id="testflight-url" type="url" maxlength="300" placeholder="https://testflight.apple.com/join/…" spellcheck="false"></label><button class="primary">保存链接</button></form></details>
   <p id="waitlist-sync" class="footer" role="status">正在更新…</p>
 </section>
 <section id="feedback-panel" role="tabpanel" aria-labelledby="tab-feedback">
   <div class="tool-filters" style="padding-top:18px" role="group" aria-label="案例分类">
-    <button data-category="problems" aria-pressed="true">问题反馈</button><button data-category="collections" aria-pressed="false">收藏案例</button><button data-category="best" aria-pressed="false">Best case</button>
+    <button data-category="problems" aria-pressed="true">问题反馈</button><button data-category="collections" aria-pressed="false">收藏案例</button><button data-category="best" aria-pressed="false">Best case</button><button data-category="apple" aria-pressed="false">TestFlight 反馈</button>
   </div>
-  <div class="pulse" aria-label="反馈概览">
+  <section id="tf-inbox" hidden><div class="intro section-head"><h1>TestFlight 反馈</h1><button id="tf-inbox-refresh">刷新</button></div>
+  <div class="tf-tools"><select id="tf-kind" aria-label="反馈类型"><option value="">全部类型</option><option value="Screenshot">截图反馈</option><option value="Crash">崩溃反馈</option></select><input id="tf-find-feedback" type="search" aria-label="搜索 TestFlight 反馈" placeholder="搜索反馈、邮箱或构建号"></div>
+  <p id="tf-inbox-info" class="footer" role="status">正在读取 Apple 反馈…</p><div id="tf-submissions"></div></section>
+  <div id="app-feedback-inbox"><div class="pulse" aria-label="反馈概览">
     <div class="pulse-total"><strong id="f-cases">0 条反馈</strong><small><span id="f-new">0 条待看</span> · <span id="f-works">0 件作品</span></small></div>
     <div id="feedback-pulse" class="pulse-track" aria-label="问题分布"></div>
     <div id="feedback-distribution" class="pulse-tags" aria-label="按问题筛选"></div>
@@ -89,23 +128,24 @@
       </article>
     </div>
   </div>
-  <p id="feedback-refresh-state" class="footer" role="status">正在更新…</p>
+  <p id="feedback-refresh-state" class="footer" role="status">正在更新…</p></div>
 </section>
 </main></div>
 <dialog id="installation-dialog" aria-labelledby="installation-title"><form id="installation-form"><h2 id="installation-title">安装用量</h2><p id="installation-id" class="code"></p><label>朋友备注<input id="installation-note" maxlength="80" placeholder="只在对方主动提供编号后备注"></label><div class="installation-flags"><label><input id="installation-testing" type="checkbox">测试中</label><label><input id="installation-review" type="checkbox">待观察</label><label><input id="installation-disabled" type="checkbox">暂停此安装</label></div><div class="table-box"><table><thead><tr><th>日期</th><th>任务</th><th>完成／失败</th><th>调用／失败</th><th>估算花费</th></tr></thead><tbody id="installation-days"></tbody></table></div><p class="hint">显示近 14 日；用量明细保留 90 天。失败调用与失败任务分别统计，不据用量自动认定异常。</p><div class="error" role="alert"></div><div class="dialog-actions"><button type="button" data-close>取消</button><button class="primary">保存</button></div></form></dialog>
+<dialog id="tf-edit" aria-labelledby="tf-edit-title"><form id="tf-form"><h2 id="tf-edit-title">测试员备注</h2><p id="tf-edit-who" class="muted"></p><label>备注<input id="tf-label" maxlength="120" placeholder="称呼或备注"></label><label>采访进度<select id="tf-interview"><option value="">未标记</option><option value="planned">待采访</option><option value="contacted">已联系</option><option value="done">已采访</option></select></label><label class="wl-select"><input type="checkbox" id="tf-exclude">从外部排行排除</label><p id="tf-edit-error" class="error" role="alert"></p><div class="dialog-actions"><button type="button" data-close>取消</button><button class="primary">保存</button></div></form></dialog>
 <dialog id="copy-dialog"><h2 id="copy-title">复制排查资料</h2><p class="muted">请复制下方已选中的完整内容。</p><textarea id="copy-brief" class="copy-fallback" readonly></textarea><div class="dialog-actions"><button data-close>完成</button></div></dialog>
 <div id="toast" class="toast" role="status" hidden></div>
 <script>
 'use strict';
-const $=s=>document.querySelector(s);let refreshing=false,timer,countTimer,toastTimer,queuedTabRefresh=false,activeTab='feedback',feedbackCases=[],filteredCases=[],selectedCase=null,feedbackCategory='problems',installations=[],accessBudget={},editingInstallation='',waitlist=[],testflightURL='',copiedFor={};
+const $=s=>document.querySelector(s);let refreshing=false,timer,countTimer,toastTimer,queuedTabRefresh=false,activeTab='feedback',feedbackCases=[],filteredCases=[],selectedCase=null,feedbackCategory='problems',installations=[],accessBudget={},editingInstallation='',waitlist=[],testflightURL='',copiedFor={};let inviteReady=false,inviteActionBusy=false;const waitlistSelected=new Set();
 // Open management.html from disk with ?demo (or ?demo=installations|retention|waitlist) to see sample data.
 const demo=location.protocol==='file:'&&new URLSearchParams(location.search).has('demo');
 const money=n=>'¥'+Number(n||0).toFixed(2);
 function toast(s){$('#toast').textContent=s;$('#toast').hidden=false;clearTimeout(toastTimer);toastTimer=setTimeout(()=>$('#toast').hidden=true,3200)}
-function loggedOut(){clearInterval(timer);clearInterval(countTimer);detailRequest++;$('#app').hidden=true;$('#login').hidden=false;installations=[];accessBudget={};waitlist=[];testflightURL='';$('#access-rows').replaceChildren();$('#waitlist-rows').replaceChildren();$('#testflight-url').value='';$('#installation-note').value='';feedbackCases=[];filteredCases=[];selectedCase=null;$('#feedback-cases').replaceChildren();$('#feedback-history').replaceChildren();$('#feedback-result').replaceChildren();$('#feedback-diagnostics').replaceChildren();$('#feedback-raw').textContent='';$('#feedback-internal-note').value='';$('#copy-brief').value='';$('#feedback-detail').hidden=true;document.querySelectorAll('dialog[open]').forEach(d=>d.close())}
+function loggedOut(){if(typeof lastRetention!=='undefined'){lastRetention=null;lastRetentionKey=''}$('#waitlist-sources').replaceChildren();clearTF();clearInterval(timer);clearInterval(countTimer);detailRequest++;$('#app').hidden=true;$('#login').hidden=false;installations=[];accessBudget={};waitlist=[];testflightURL='';waitlistSelected.clear();inviteReady=false;$('#access-rows').replaceChildren();$('#waitlist-rows').replaceChildren();$('#testflight-url').value='';$('#installation-note').value='';feedbackCases=[];filteredCases=[];selectedCase=null;$('#feedback-cases').replaceChildren();$('#feedback-history').replaceChildren();$('#feedback-result').replaceChildren();$('#feedback-diagnostics').replaceChildren();$('#feedback-raw').textContent='';$('#feedback-internal-note').value='';$('#copy-brief').value='';$('#feedback-detail').hidden=true;document.querySelectorAll('dialog[open]').forEach(d=>d.close())}
 async function api(action,body={}){if(demo)return demoAPI(action,body);const res=await fetch('/manage/api/'+action,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body),credentials:'same-origin',cache:'no-store'});const data=await res.json();if(!res.ok){if(res.status===401&&action!=='login')loggedOut();throw new Error(data.error?.message||'操作未完成，请重试')}return data}
 function el(tag,text,cls){const n=document.createElement(tag);if(text!==undefined)n.textContent=text;if(cls)n.className=cls;return n}
-async function refresh(throwError=false){if(activeTab==='feedback')return refreshFeedback(throwError);if(activeTab==='installations')return refreshAccess(throwError);if(activeTab==='retention')return refreshRetention(throwError);return refreshWaitlist(throwError)}
+async function refresh(throwError=false){if(activeTab==='testers'||(activeTab==='feedback'&&feedbackCategory==='apple'))return refreshTF(throwError);if(activeTab==='feedback')return refreshFeedback(throwError);if(activeTab==='installations')return refreshAccess(throwError);if(activeTab==='retention')return refreshRetention(throwError);return refreshWaitlist(throwError)}
 function start(){clearInterval(timer);timer=setInterval(()=>{if(!document.hidden&&!document.querySelector('dialog[open]'))refresh()},10000);clearInterval(countTimer);waitlistCount();countTimer=setInterval(()=>{if(!document.hidden&&activeTab!=='waitlist')waitlistCount()},60000)}
 async function submit(form,work){const b=form.querySelector('button.primary')||form.querySelector('button');if(b.disabled)return;b.disabled=true;try{await work()}finally{b.disabled=false}}
 $('#login-form').onsubmit=async e=>{e.preventDefault();$('#login-error').textContent='';await submit(e.currentTarget,async()=>{try{await api('login',{password:$('#password').value});$('#password').value='';await refresh(true);start()}catch(err){$('#login-error').textContent=err.message}})};
@@ -119,7 +159,7 @@ const dateKey=s=>s?new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Shanghai'}).f
 for(const [value,name] of Object.entries(reasonNames)){const o=el('option',name);o.value=value;$('#feedback-reason').append(o)}
 let detailRequest=0,savingCase=false,selectedSummaryTime='',requestedCaseID='';
 function dirtyCase(){return selectedCase&&($('#feedback-internal-note').value!==(selectedCase.internalNote||'')||$('#feedback-detail-status').value!==selectedCase.status)}
-function chooseTab(name){activeTab=name;for(const tab of ['feedback','installations','retention','waitlist']){$('#'+tab+'-panel').hidden=tab!==name;$('#tab-'+tab).setAttribute('aria-selected',String(tab===name))}if(refreshing)queuedTabRefresh=true;else refresh()}
+function chooseTab(name){activeTab=name;for(const tab of ['feedback','installations','retention','waitlist','testers']){$('#'+tab+'-panel').hidden=tab!==name;$('#tab-'+tab).setAttribute('aria-selected',String(tab===name))}if(refreshing)queuedTabRefresh=true;else refresh()}
 $('#tab-installations').onclick=()=>chooseTab('installations');$('#tab-retention').onclick=()=>chooseTab('retention');$('#retention-refresh').onclick=()=>refresh();$('#tab-waitlist').onclick=()=>chooseTab('waitlist');$('#waitlist-refresh').onclick=()=>refresh();$('#tab-feedback').onclick=()=>chooseTab('feedback');
 async function refreshFeedback(throwError=false){
   if(refreshing)return;refreshing=true;
@@ -277,7 +317,7 @@ $('#feedback-copy').onclick=async()=>{
   catch{$('#copy-title').textContent='复制排查资料';$('#copy-brief').value=text;$('#copy-dialog').showModal();$('#copy-brief').focus();$('#copy-brief').select()}
 };
 document.addEventListener('keydown',async e=>{
-  if(activeTab!=='feedback'||$('#app').hidden||document.querySelector('dialog[open]')||e.target.closest('input,textarea,select,summary,a')||e.metaKey||e.ctrlKey||e.altKey)return;
+  if(activeTab!=='feedback'||feedbackCategory==='apple'||$('#app').hidden||document.querySelector('dialog[open]')||e.target.closest('input,textarea,select,summary,a')||e.metaKey||e.ctrlKey||e.altKey)return;
   const key=e.key.toLowerCase(),i=filteredCases.findIndex(c=>c.id===selectedCase?.id);
   if(key==='j'||key==='k'){const next=filteredCases[i+(key==='j'?1:-1)];if(next){e.preventDefault();openFeedback(next.id)}}
   else if(key==='c'){$('#feedback-copy').click()}
@@ -298,9 +338,81 @@ function switchFeedbackCategory(category,id=''){
   $('#feedback-detail').hidden=true;$('#feedback-no-selection').hidden=false;$('#feedback-search').value='';$('#feedback-mobile-search').value='';
   for(const key of ['reason','version','status','from','to'])$('#feedback-'+key).value='';
   for(const b of document.querySelectorAll('[data-category]'))b.setAttribute('aria-pressed',String(b.dataset.category===category));
-  renderFeedback();if(refreshing)queuedTabRefresh=true;else refreshFeedback();
+  $('#tf-inbox').hidden=category!=='apple';$('#app-feedback-inbox').hidden=category==='apple';if(category!=='apple')renderFeedback();if(refreshing)queuedTabRefresh=true;else refresh();
 }
 for(const button of document.querySelectorAll('[data-category]'))button.onclick=()=>switchFeedbackCategory(button.dataset.category);
+
+let tfPeople=[],tfEntries=[],tfRosterStamp='',tfInboxStamp='',tfRosterWarning='',tfInboxWarning='',tfEditing=null;
+const interviewNames={planned:'待采访',contacted:'已联系',done:'已采访'};
+const testerStates={INVITED:'已邀请',ACCEPTED:'已接受',INSTALLED:'已安装'};
+function clearTF(){
+  tfPeople=[];tfEntries=[];tfRosterStamp='';tfInboxStamp='';tfEditing=null;
+  $('#tf-people').replaceChildren();$('#tf-submissions').replaceChildren();$('#tf-edit-who').textContent='';$('#tf-form').reset();
+}
+function testerName(p){return p.Name||p.Note.Label||(p.Email?'定向测试员':'匿名测试员 · '+p.ID.slice(0,6))}
+function tfSource(p){if(p.Internal)return '内部测试';if(p.Source==='WAITLIST')return '官网申请';return p.Source==='PUBLIC_LINK'?'公开链接':'定向邀请'}
+function renderTFPeople(){
+  const query=$('#tf-search').value.trim().toLowerCase(), scope=$('#tf-filter').value, period=$('#tf-period').value;
+  const rows=tfPeople.filter(p=>{
+    if(scope!=='all'&&(p.Internal||p.Note.Exclude))return false;
+    if(scope==='waitlist'&&p.Source!=='WAITLIST'||scope==='email'&&!p.Email||scope==='planned'&&p.Note.Interview!=='planned')return false;
+    return [p.Name,p.Email,p.Note.Label,p.ID].some(v=>(v||'').toLowerCase().includes(query));
+  }).sort((a,b)=>(b[period]?.sessionCount??-1)-(a[period]?.sessionCount??-1)||testerName(a).localeCompare(testerName(b),'zh')||a.ID.localeCompare(b.ID));
+  const body=$('#tf-people');
+  body.replaceChildren(...rows.map(p=>{
+    const m=p[period], tr=el('tr'), who=el('td');
+    who.append(el('strong',testerName(p)),el('small',[tfSource(p),p.Email,p.Name&&p.Note.Label,p.Note.Exclude?'已排除':''].filter(Boolean).join(' · ')));
+    const build=el('td',testerStates[p.State]||'状态待同步');
+    if(p.Builds?.length)build.append(el('small','构建 '+p.Builds.join('、')));
+    build.append(el('span','反馈 '+(m?.feedbackCount??'—')+' · 崩溃 '+(m?.crashCount??'—'),'tf-compact'));
+    const actions=el('td'),button=el('button',interviewNames[p.Note.Interview]||'备注');button.onclick=()=>editTFPerson(p);actions.append(button);
+    if(p.Email){const copy=el('button','复制邮箱');copy.onclick=async()=>{if(await copyText(p.Email,'复制测试员邮箱'))toast('邮箱已复制')};actions.append(document.createTextNode(' '),copy)}
+    tr.append(who,el('td',m?.sessionCount??'—'),el('td',m?.feedbackCount??'—'),el('td',m?.crashCount??'—'),build,actions);return tr;
+  }));
+  $('#tf-info').textContent=(tfRosterWarning?tfRosterWarning+' · 上次数据 · ':'')+rows.length+' 位测试员 · '+(tfRosterStamp?'同步于 '+dateText(tfRosterStamp):'等待读取');
+}
+function editTFPerson(p){
+  tfEditing=p.ID;$('#tf-edit-who').textContent=[testerName(p),p.Email].filter(Boolean).join(' · ');
+  $('#tf-label').value=p.Note.Label;$('#tf-interview').value=p.Note.Interview;$('#tf-exclude').checked=p.Note.Exclude;$('#tf-edit-error').textContent='';$('#tf-edit').showModal();
+}
+$('#tf-form').onsubmit=async e=>{
+  e.preventDefault();await submit(e.currentTarget,async()=>{
+    const id=tfEditing,note={Label:$('#tf-label').value.trim(),Interview:$('#tf-interview').value,Exclude:$('#tf-exclude').checked};
+    try{await api('tf-note',{ID:id,Note:note});const p=tfPeople.find(p=>p.ID===id);if(p)p.Note=note;$('#tf-edit').close();renderTFPeople();toast('备注已保存')}
+    catch(err){$('#tf-edit-error').textContent=err.message}
+  });
+};
+function renderTFInbox(){
+  const query=$('#tf-find-feedback').value.trim().toLowerCase(), kind=$('#tf-kind').value;
+  const rows=tfEntries.filter(f=>(!kind||f.Kind===kind)&&[f.Comment,f.Email,f.Build,f.Device].some(v=>(v||'').toLowerCase().includes(query)));
+  $('#tf-inbox-info').textContent=(tfInboxWarning?tfInboxWarning+' · 上次数据 · ':'')+rows.length+' 条提交 · '+(tfInboxStamp?'同步于 '+dateText(tfInboxStamp):'等待读取');
+  $('#tf-submissions').replaceChildren(...rows.map(f=>{
+    const box=el('article',undefined,'tf-entry'),header=el('header');
+    header.append(el('strong',f.Kind==='Crash'?'崩溃反馈':'截图反馈'),el('small',dateText(f.Created)));box.append(header);
+    if(f.Comment)box.append(el('p',f.Comment));
+    box.append(el('small',[f.Email||'未提供邮箱',f.Build?'构建 '+f.Build:'',f.Device,f.OS].filter(Boolean).join(' · ')));
+    const actions=el('div');(f.Screens||[]).forEach((url,i)=>{const a=el('a','查看截图'+(f.Screens.length>1?' '+(i+1):''));a.href=url;a.target='_blank';a.rel='noopener noreferrer';actions.append(a)});
+    if(f.Kind==='Crash'){const b=el('button','下载崩溃日志');b.onclick=async()=>{b.disabled=true;try{const d=await api('tf-crash',{ID:f.ID});if(d.text)download(d.text,'text/plain','TestFlight-'+f.ID+'.txt');else {b.textContent='Apple 暂未提供日志';b.dataset.missing='true'}}catch(e){toast(e.message)}finally{b.disabled=b.dataset.missing==='true'}};actions.append(b)}
+    box.append(actions);return box;
+  }));
+}
+async function refreshTF(throwError=false){
+  if(refreshing)return;refreshing=true;
+  const people=activeTab==='testers', matches=()=>people?activeTab==='testers':activeTab==='feedback'&&feedbackCategory==='apple';
+  try{
+    const d=await api(people?'tf-people':'tf-feedback');
+    if(!matches())return;
+    $('#login').hidden=true;$('#app').hidden=false;
+    if(people){tfPeople=d.Rows||[];tfRosterStamp=d.Updated;tfRosterWarning=d.Warning;renderTFPeople()}
+    else{const changed=tfInboxStamp!==d.Updated||tfInboxWarning!==d.Warning;tfEntries=d.Rows||[];tfInboxStamp=d.Updated;tfInboxWarning=d.Warning;if(changed)renderTFInbox()}
+    $('#global-sync').textContent='已同步 '+new Date(d.Updated).toLocaleTimeString('zh-CN',{hour12:false});
+  }catch(e){if(matches())$(people?'#tf-info':'#tf-inbox-info').textContent='读取失败 · '+e.message;if(throwError)throw e}
+  finally{refreshing=false;if(queuedTabRefresh){queuedTabRefresh=false;refresh()}}
+}
+$('#tab-testers').onclick=()=>chooseTab('testers');$('#tf-search').oninput=renderTFPeople;
+$('#tf-filter').onchange=renderTFPeople;$('#tf-period').onchange=renderTFPeople;
+$('#tf-kind').onchange=renderTFInbox;$('#tf-find-feedback').oninput=renderTFInbox;
+$('#tf-refresh').onclick=$('#tf-inbox-refresh').onclick=()=>refresh();
 
 function accessDates(n){return Array.from({length:n},(_,i)=>dateKey(new Date(Date.now()-i*86400000)))}
 function accessSum(p,days){const result={lookups:0,costCNY:0,success:0,failed:0,calls:0,callErrors:0,uncertainCNY:0};for(const day of days){const usage=p.usage?.[day]||{};for(const key of Object.keys(result))result[key]+=Number(usage[key]||0)}return result}
@@ -330,61 +442,168 @@ $('#access-search').oninput=renderAccess;$('#access-filter').onchange=renderAcce
 <script>
 // ---------- 留存 ----------
 function pct(n,d){return d?Math.round(n*100/d)+'%':'—'}
-// 74% reads as 四分之三 when it is that close; otherwise the percentage.
-function share(n,d){if(!d)return '';if(!n)return '没有人';const p=n/d;for(const [v,w]of [[1,'全部'],[0.9,'九成'],[0.8,'五分之四'],[0.75,'四分之三'],[2/3,'三分之二'],[0.6,'六成'],[0.5,'一半'],[0.4,'四成'],[1/3,'三分之一'],[0.25,'四分之一'],[0.2,'五分之一'],[0.1,'一成']])if(Math.abs(p-v)<=0.025)return w;return pct(n,d)+' '}
 const dayName=d=>{const [,m,day]=String(d).split('-');return Number(m)+' 月 '+Number(day)+' 日'};
+const shortDay=d=>{const [,m,day]=String(d).split('-');return Number(m)+'/'+Number(day)};
 const outcomeKinds=[['story','查到故事','c-story'],['cards','只找到相关作品','c-rel'],['empty','什么都没找到','c-none'],['failed','出错','c-fail']];
 const lastLookupNames={failed:['出错','r-fail'],waiting:['没等到结果','r-wait'],none:['没查过','r-none'],story:['查到故事','r-story'],cards:['只找到相关作品','r-none'],empty:['什么都没找到','r-none'],unknown:['不清楚','r-none']};
-function renderRetention(r){
-  const total=r.installs||0;
-  $('#r-lead').textContent=total?'最近 7 天有 '+(r.active7||0)+' 台设备打开过番外。装了的人里，'+share(r.lookedUp||0,total)+'查过歌，'+share(r.cameBack||0,total)+'隔天以后又回来过。':'60 天里还没有设备打开过番外。';
-  $('#r-active').textContent=(r.active7||0)+' 台';$('#r-installs').textContent='60 天内一共装过 '+total+' 台';
-  for(const [id,n]of [['lookup',r.lookedUp],['story',r.readStory],['back',r.cameBack]]){$('#r-'+id).textContent=(n||0)+' 台';$('#r-'+id+'-share').textContent='占 '+pct(n||0,total)}
-  const out=r.outcomes||{},sum=Object.values(out).reduce((a,b)=>a+b,0),other=sum-outcomeKinds.reduce((a,[k])=>a+(out[k]||0),0);
-  const segments=outcomeKinds.map(([k,name,c])=>[out[k]||0,name,c]);if(other>0)segments.push([other,'其他','c-other']);
-  $('#r-outcome-total').textContent=sum?'60 天内一共查了 '+sum+' 次。':'60 天内还没有查过歌。';$('#r-bar').hidden=$('#r-legend').hidden=!sum;
-  $('#r-bar').replaceChildren(...segments.filter(s=>s[0]>0).map(([n,name,c])=>{const i=el('i',undefined,c);i.style.width=(n*100/sum)+'%';i.title=name+' '+n+' 次';return i}));
-  $('#r-legend').replaceChildren(...segments.map(([n,name,c])=>el('span',name+' '+n+' 次（'+pct(n,sum)+'）',c)));
-  const cohorts=r.cohorts||[];$('#retention-empty').hidden=cohorts.length>0;
-  $('#retention-cohorts').replaceChildren(...cohorts.map(c=>{const tr=el('tr'),age=c.age??99;let d1,week;
-    if(age<1){d1=el('td','明天才知道','unripe');week=el('td','—','unripe')}
-    else{d1=el('td',c.d1+' 台');if(age<7){week=el('td',c.back7+' 台','unripe');week.append(el('small','还差 '+(7-age)+' 天'))}else week=el('td',c.back7+' 台')}
-    tr.append(el('td',dayName(c.day)),el('td',c.installs),d1,week);return tr}));
-  const ended=r.churnedEnded||{},parts=[['failed','最后一次查歌出错的'],['waiting','查了没等到结果就走的'],['none','从没查过歌的'],['empty','最后什么都没找到的'],['cards','最后只找到相关作品的'],['story','最后查到故事的'],['unknown','最后结果不清楚的']].filter(([k])=>ended[k]).map(([k,t])=>t+' '+ended[k]+' 台');
-  const churned=r.churned||[];
-  $('#r-churn-summary').textContent=r.churnedTotal?r.churnedTotal+' 台（三天以上没打开）。'+parts.join('，')+'。'+(churned.length<r.churnedTotal?'下面列出 '+churned.length+' 台，出错的在前。':''):'还没有三天以上没打开的设备。';
+const SVGNS='http://www.w3.org/2000/svg';
+function svg(tag,attrs={},text){const n=document.createElementNS(SVGNS,tag);for(const [k,v]of Object.entries(attrs))n.setAttribute(k,v);if(text!==undefined)n.textContent=text;return n}
+function tip(node,text){node.append(svg('title',{},text));return node}
+// Gridlines every 1, 2 or 5 × 10ⁿ, so the axis reads in plain numbers (0 10 20 … 50).
+function niceAxis(v){const raw=Math.max(1,v)/5,p=Math.pow(10,Math.floor(Math.log10(raw))),f=raw/p,step=Math.max(1,(f<=1?1:f<=2?2:f<=5?5:10)*p);return {step,max:Math.max(step,Math.ceil(Math.max(1,v)/step)*step)}}
+function delta(now,before){const d=now-before,s=el('span',d>0?'比前 7 天多 '+d+' 台':d<0?'比前 7 天少 '+(-d)+' 台':'和前 7 天一样');if(d)s.className=d>0?'delta-up':'delta-down';return s}
+function renderKPIs(r){
+  const daily=r.daily||[],n=daily.length,last=daily[n-1],curve=r.curve||[];
+  const sumNew=(from,to)=>{let t=0;for(let i=Math.max(0,from);i<to;i++)if(!daily[i].prestats)t+=daily[i].new;return t};
+  $('#k-dau').textContent=last?last.active+' 台':'—';$('#k-dau-d').replaceChildren(el('span',n>1?'昨天 '+daily[n-2].active+' 台':'今天才开始有数据'));
+  $('#k-wau').textContent=last?last.weekly+' 台':'—';$('#k-wau-d').replaceChildren(n>=14?delta(last.weekly,daily[n-8].weekly):el('span','数据还不满两周，没法比'));
+  $('#k-new').textContent=n?sumNew(n-7,n)+' 台':'—';$('#k-new-d').replaceChildren(n>=14?delta(sumNew(n-7,n),sumNew(n-14,n-7)):el('span','数据还不满两周，没法比'));
+  for(const [day,id]of [[1,'d1'],[7,'d7']]){const p=curve[day];$('#k-'+id).textContent=p?pct(p.retained,p.eligible):'—';$('#k-'+id+'-n').textContent=p?p.eligible+' 台里 '+p.retained+' 台'+(p.eligible<20?'，样本还少':''):'还没有设备满 '+day+' 天'}
+}
+function renderActivity(r){
+  const box=$('#r-activity'),daily=r.daily||[];box.replaceChildren();if(!daily.length){box.append(el('p','还没有数据','muted'));return}
+  // Drawn at the box's own width, so labels stay 11 px on a phone as on a desktop.
+  const W=Math.max(320,Math.round(box.clientWidth||1000)),H=230,L=34,R=8,T=12,B=26,w=W-L-R,h=H-T-B,axis=niceAxis(Math.max(...daily.map(d=>Math.max(d.active,d.weekly)))),max=axis.max,step=w/daily.length,bw=Math.min(28,step*0.62);
+  const y=v=>T+h-v*h/max,g=svg('svg',{viewBox:'0 0 '+W+' '+H,width:W,height:H});
+  for(let v=0;v<=max;v+=axis.step)g.append(svg('line',{x1:L,x2:W-R,y1:y(v),y2:y(v),stroke:'#e4dfd5','stroke-width':1}),svg('text',{x:L-8,y:y(v)+4,'text-anchor':'end'},String(v)));
+  const every=Math.ceil(daily.length/Math.max(4,Math.floor(w/64)));
+  daily.forEach((d,i)=>{const x=L+i*step+(step-bw)/2,old=d.active-d.new,label=dayName(d.day)+'：'+d.active+' 台打开过'+(d.prestats?'（统计开始的第一天，新旧分不清）':'，其中当天第一次出现 '+d.new+' 台')+'；近 7 天活跃 '+d.weekly+' 台';
+    const col=svg('g');col.append(svg('rect',{x,y:y(d.active),width:bw,height:Math.max(0,y(old)-y(d.active)),rx:2,fill:d.prestats?'#c9c1b4':'#a9c3b0'}),svg('rect',{x,y:y(old),width:bw,height:Math.max(0,T+h-y(old)),rx:2,fill:d.prestats?'#c9c1b4':'#35664c'}),svg('rect',{x:L+i*step,y:T,width:step,height:h,fill:'transparent'}));g.append(tip(col,label));
+    if(i%every===0||i===daily.length-1)g.append(svg('text',{x:L+i*step+step/2,y:H-8,'text-anchor':'middle'},shortDay(d.day)))});
+  const pts=daily.map((d,i)=>[L+i*step+step/2,y(d.weekly)]);
+  g.append(svg('polyline',{points:pts.map(p=>p.join(',')).join(' '),fill:'none',stroke:'#8c693f','stroke-width':2.2,'stroke-linejoin':'round','stroke-linecap':'round'}));
+  pts.forEach((p,i)=>g.append(tip(svg('circle',{cx:p[0],cy:p[1],r:3.2,fill:'#fffdf9',stroke:'#8c693f','stroke-width':1.8}),dayName(daily[i].day)+'：近 7 天活跃 '+daily[i].weekly+' 台')));
+  const lastP=pts[pts.length-1];g.append(svg('text',{x:Math.min(lastP[0],W-R),y:lastP[1]-10,'text-anchor':'end',class:'v'},daily[daily.length-1].weekly+' 台'));
+  box.append(g);
+}
+function renderCurve(r){
+  const box=$('#r-curve'),curve=(r.curve||[]).filter(p=>p.eligible>0);box.replaceChildren();if(curve.length<2){box.append(el('p','新装的设备还不满一天，明天再看。','muted'));return}
+  const W=Math.max(300,Math.round(box.clientWidth||560)),H=250,L=40,R=22,T=16,B=30,w=W-L-R,h=H-T-B,maxDay=curve[curve.length-1].day,x=d=>L+d*w/Math.max(1,maxDay),y=v=>T+h-v*h,g=svg('svg',{viewBox:'0 0 '+W+' '+H,width:W,height:H});
+  for(const v of [0,.25,.5,.75,1])g.append(svg('line',{x1:L,x2:W-R,y1:y(v),y2:y(v),stroke:'#e4dfd5','stroke-width':1}),svg('text',{x:L-8,y:y(v)+4,'text-anchor':'end'},Math.round(v*100)+'%'));
+  const fit=Math.max(3,Math.floor(w/58)),every=[1,2,3,5,7,10,14].find(n=>maxDay/n<=fit)||14;for(let d=0;d<=maxDay;d+=every)g.append(svg('text',{x:x(d),y:H-10,'text-anchor':'middle'},d===0?'当天':'第 '+d+' 天'));
+  const pts=curve.map(p=>[x(p.day),y(p.retained/p.eligible)]);
+  g.append(svg('path',{d:'M'+pts[0][0]+','+y(0)+' L'+pts.map(p=>p.join(',')).join(' L')+' L'+pts[pts.length-1][0]+','+y(0)+' Z',fill:'#35664c',opacity:.08}));
+  g.append(svg('polyline',{points:pts.map(p=>p.join(',')).join(' '),fill:'none',stroke:'#35664c','stroke-width':2.2,'stroke-linejoin':'round'}));
+  curve.forEach((p,i)=>{const small=p.eligible<10;g.append(tip(svg('circle',{cx:pts[i][0],cy:pts[i][1],r:4,fill:small?'#fffdf9':'#35664c',stroke:'#35664c','stroke-width':1.8}),(p.day?'第 '+p.day+' 天':'当天')+'：'+p.eligible+' 台里 '+p.retained+' 台（'+pct(p.retained,p.eligible)+'）'+(small?'，样本少':'')));
+    if([1,3,7,14,30].includes(p.day))g.append(svg('text',{x:pts[i][0]+6,y:pts[i][1]-9,class:'v'},pct(p.retained,p.eligible)))});
+  box.append(g);
+}
+function renderFunnel(r){
+  const steps=(r.funnel||[]).map(f=>({name:{'打开':'打开过','查过一首':'查过歌','读了故事':'读了故事','点开关联':'点开关联作品','第二天以后又回来':'隔天又回来'}[f.step]||f.step,n:f.installs})),top=steps[0]?.n||0;
+  $('#r-funnel').replaceChildren(...steps.map(s=>{const row=el('div',undefined,'f-row'),bar=el('div',undefined,'f-bar'),i=el('i');i.style.width=(top?s.n*100/top:0)+'%';bar.append(i);const num=el('div',s.n+' 台','f-num');num.append(el('small',pct(s.n,top)));row.append(el('div',s.name),bar,num);return row}));
+}
+function cellColor(rate){const a=0.06+0.8*Math.min(1,rate/0.6);return 'rgba(53,102,76,'+a.toFixed(2)+')'}
+function renderCohorts(r){
+  const days=r.retainedDays||[1,2,3,4,5,6,7,14,30],cohorts=(r.cohorts||[]).slice().sort((a,b)=>a.day<b.day?1:-1),curve=r.curve||[];
+  const shown=days.map((d,i)=>[d,i]).filter(([d,i])=>cohorts.some(c=>c.retained&&c.retained[i]!=null));
+  $('#retention-empty').hidden=cohorts.length>0;
+  const head=el('tr');head.append(el('th','第一次打开'),el('th','台数'),...shown.map(([d])=>el('th','第 '+d+' 天')));$('#r-cohort-head').replaceChildren(head);
+  const cell=(n,of)=>{const td=el('td');if(n==null||!of){const c=el('span','','cell later');c.title='还没到这一天';td.append(c);return td}const c=el('span',pct(n,of),'cell'),rate=n/of;c.style.background=cellColor(rate);if(rate>=0.38)c.style.color='#fff';c.title=of+' 台里 '+n+' 台';td.append(c);return td};
+  const avg=el('tr',undefined,'avg');const all=curve[0]?.eligible||0;avg.append(el('td','新设备平均'),el('td',all||'—','size'),...shown.map(([d])=>{const p=curve[d];return p?cell(p.retained,p.eligible):cell(null,0)}));
+  const rows=cohorts.map(c=>{const tr=el('tr',undefined,c.prestats?'pre':''),name=el('td',dayName(c.day));if(c.prestats)name.append(el('small','统计开始，含更早装的'));tr.append(name,el('td',c.installs,'size'),...shown.map(([,i])=>cell(c.retained?.[i],c.installs)));return tr});
+  $('#r-cohorts').replaceChildren(...(cohorts.length?[avg]:[]),...rows);
+}
+let churnExpanded=false;
+function renderChurn(r){
+  const ended=r.churnedEnded||{},parts=[['failed','最后一次查歌出错'],['waiting','查了没等到结果'],['none','从没查过歌'],['empty','最后什么都没找到'],['cards','最后只找到相关作品'],['story','最后查到故事'],['unknown','最后结果不清楚']].filter(([k])=>ended[k]).map(([k,t])=>t+' '+ended[k]+' 台');
+  const churned=r.churned||[],limit=churnExpanded?churned.length:8,list=churned.slice(0,limit);
+  $('#r-churn-summary').textContent=r.churnedTotal?r.churnedTotal+' 台三天以上没打开：'+parts.join('，')+'。出错和没等到结果的排在前面。':'还没有三天以上没打开的设备。';
   $('#retention-churned-empty').hidden=churned.length>0;
-  $('#retention-churned').replaceChildren(...churned.map(c=>{const tr=el('tr'),who=el('td',undefined,'n'),used=el('td',undefined,'n'),end=el('td'),steps=el('td',undefined,'steps');
+  $('#r-churn-more').hidden=churned.length<=8;$('#r-churn-more').textContent=churnExpanded?'收起':(churned.length<(r.churnedTotal||0)?'显示前 '+churned.length+' 台':'显示全部 '+churned.length+' 台');
+  $('#retention-churned').replaceChildren(...list.map(c=>{const tr=el('tr'),who=el('td',undefined,'n'),used=el('td',undefined,'n'),end=el('td'),steps=el('td',undefined,'steps');
     who.append(document.createTextNode(c.inst),el('br'),el('span',c.version||'版本未知','muted'));
     used.append(document.createTextNode(c.days+' 天，'+(c.lookups?'查了 '+c.lookups+' 首':'没查过歌')),el('br'),el('span','最后一次 '+dayName(c.last),'muted'));
     const [label,cls]=lastLookupNames[c.lastLookup]||lastLookupNames.unknown;end.append(el('span',label,'result '+cls));
     (c.steps||[]).forEach((s,i)=>{if(i)steps.append(document.createTextNode(' → '));steps.append(s.startsWith('查歌出错')?el('b',s):document.createTextNode(s))});steps.title=(c.lastSeen||[]).join('\n');
     tr.append(who,used,end,steps);return tr}));
 }
+let lastRetention=null,resizeTimer;
+$('#r-churn-more').onclick=()=>{churnExpanded=!churnExpanded;if(lastRetention)renderChurn(lastRetention)};
+addEventListener('resize',()=>{clearTimeout(resizeTimer);resizeTimer=setTimeout(()=>{if(lastRetention&&activeTab==='retention'){renderActivity(lastRetention);renderCurve(lastRetention)}},150)});
+let lastRetentionKey='';
+function renderRetention(r){
+  const key=JSON.stringify({...r,generated:0});if(key===lastRetentionKey&&lastRetention)return;lastRetentionKey=key;
+  lastRetention=r;
+  $('#r-since').textContent=r.dataSince?'数据从 '+dayName(r.dataSince)+'开始（0.5.45 起才有统计），60 天内一共 '+(r.installs||0)+' 台设备。':'还没有数据。';
+  renderKPIs(r);renderActivity(r);renderCurve(r);renderFunnel(r);renderCohorts(r);
+  const out=r.outcomes||{},sum=Object.values(out).reduce((a,b)=>a+b,0),other=sum-outcomeKinds.reduce((a,[k])=>a+(out[k]||0),0);
+  const segments=outcomeKinds.map(([k,name,c])=>[out[k]||0,name,c]);if(other>0)segments.push([other,'其他','c-other']);
+  $('#r-outcome-total').textContent=sum?'60 天内一共查了 '+sum+' 次。':'60 天内还没有查过歌。';$('#r-bar').hidden=$('#r-legend').hidden=!sum;
+  $('#r-bar').replaceChildren(...segments.filter(s=>s[0]>0).map(([n,name,c])=>{const i=el('i',undefined,c);i.style.width=(n*100/sum)+'%';i.title=name+' '+n+' 次';return i}));
+  $('#r-legend').replaceChildren(...segments.map(([n,name,c])=>el('span',name+' '+n+' 次（'+pct(n,sum)+'）',c)));
+  renderChurn(r);
+}
 async function refreshRetention(throwError=false){if(refreshing)return;refreshing=true;try{const r=await api('retention');if(activeTab!=='retention')return;$('#login').hidden=true;$('#app').hidden=false;renderRetention(r);
-const time=new Date().toLocaleTimeString('zh-CN',{hour12:false});$('#retention-sync').textContent='已同步 '+time+'。';$('#global-sync').textContent='已同步 '+time}catch(e){$('#retention-sync').textContent='更新失败 · '+e.message;if(throwError)throw e}finally{refreshing=false;if(queuedTabRefresh){queuedTabRefresh=false;refresh()}}}
+const time=new Date().toLocaleTimeString('zh-CN',{hour12:false});$('#retention-sync').textContent=' 已同步 '+time+'。';$('#global-sync').textContent='已同步 '+time}catch(e){$('#retention-sync').textContent=' 更新失败 · '+e.message;if(throwError)throw e}finally{refreshing=false;if(queuedTabRefresh){queuedTabRefresh=false;refresh()}}}
 
 // ---------- 申请 ----------
+// Where an applicant came from: their own words, then the link they arrived by. WeChat tags its
+// shared links with ?from=singlemessage|groupmessage|timeline.
+const wechatRefs={singlemessage:'微信私聊转发',groupmessage:'微信群转发',timeline:'微信朋友圈'};
+function refText(ref){return wechatRefs[ref]||ref}
+function sourceCell(e){const td=el('td',e.source||'没填','wl-source');if(!e.source)td.classList.add('unanswered');if(e.ref)td.append(el('small','链接 '+refText(e.ref)));return td}
+// The same answer written a little differently counts once: case, spaces and punctuation aside.
+const sourceKey=t=>t.toLowerCase().replace(/[\s·,，。.、!！?？"“”'‘’()（）《》【】\-—_]/g,'');
+function renderSources(){
+ const groups=new Map();let none=0;
+ for(const e of waitlist){if(!e.source){none++;continue}const k=sourceKey(e.source)||e.source,g=groups.get(k)||{label:e.source,n:0};g.n++;groups.set(k,g)}
+ const answered=waitlist.length-none,items=[...groups.values()].sort((a,b)=>b.n-a.n||a.label.localeCompare(b.label,'zh'));
+ const refs=new Map();for(const e of waitlist)if(e.ref){const k=refText(e.ref);refs.set(k,(refs.get(k)||0)+1)}
+ const box=$('#waitlist-sources');box.hidden=!waitlist.length;
+ const list=el('div',undefined,'legend wl-source-list');for(const g of items)list.append(el('span',g.label+' '+g.n));
+ const parts=[el('h2','从哪里来'),el('p',answered?answered+' 位写了'+(none?'，'+none+' 位是 12 月 10 日加这个问题之前申请的，没有填。':'。'):'还没有人写（这个问题 12 月 10 日才加上）。','muted')];
+ if(answered)parts.push(list);
+ if(refs.size)parts.push(el('p','带来源链接的：'+[...refs.entries()].sort((a,b)=>b[1]-a[1]).map(([k,n])=>k+' '+n).join(' · '),'muted'));
+ box.replaceChildren(...parts);
+}
 const platformNames={apple:'Apple Music',qq:'QQ 音乐',netease:'网易云音乐',other:'其他'},waitStates={pending:['待处理','badge wait'],approved:['已通过','badge'],declined:['未通过','badge used']};
 const shortTime=s=>new Date(s).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai',month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit',hour12:false});
 const inviteText=e=>e.name+'你好，番外的 TestFlight 测试链接：'+testflightURL;
 async function copyText(text,title){try{await navigator.clipboard.writeText(text);return true}catch{$('#copy-title').textContent=title;$('#copy-brief').value=text;$('#copy-dialog').showModal();$('#copy-brief').focus();$('#copy-brief').select();return false}}
 function markCopied(id,text){copiedFor[id]=text;renderWaitlist();setTimeout(()=>{if(copiedFor[id]===text){delete copiedFor[id];renderWaitlist()}},3000)}
-function renderWaitlist(){
-  $('#tab-waitlist-count').textContent=waitlist.filter(e=>e.status==='pending').length;
-  const rows=waitlist.map(e=>{const tr=el('tr'),[label,cls]=waitStates[e.status]||[e.status,'badge used'],state=el('td'),actions=el('td'),buttons=el('div',undefined,'actions');
-    state.append(el('span',label,cls));if(e.decidedAt)state.append(el('small',shortTime(e.decidedAt)));
-    const list=[[e.status==='approved'?'再复制邀请':'通过',()=>approve(e)]];if(e.status==='pending')list.push(['不通过',()=>decline(e)]);list.push(['复制邮箱',()=>copyEmail(e)]);
-    for(const [text,fn]of list){const b=el('button',text);b.onclick=fn;buttons.append(b)}actions.append(buttons);if(copiedFor[e.id])actions.append(el('small',copiedFor[e.id],'copied'));
-    tr.append(el('td',shortTime(e.created),'n'),el('td',e.name),el('td',e.email),el('td',platformNames[e.platform]||e.platform),el('td',e.note||'—','wl-note'),state,actions);return tr});
-  $('#waitlist-rows').replaceChildren(...rows);$('#waitlist-empty').hidden=rows.length>0;
-  if(!$('#testflight-form').contains(document.activeElement))$('#testflight-url').value=testflightURL;
+const inviteStates={pending:['待邀请','badge used'],queued:['排队中','badge wait'],processing:['处理中','badge wait'],submitted:['已提交邀请','badge wait'],invited:['已邀请','badge'],accepted:['已接受','badge'],installed:['已安装','badge'],failed:['邀请失败','badge off'],uncertain:['待核对','badge wait']};
+const canInvite=e=>e.status!=='declined'&&(!e.invitation||(!e.invitation.needsReconcile&&!e.invitation.sentAt&&['pending','failed'].includes(e.invitation.status)));
+function updateWaitlistSelection(){
+ const eligible=waitlist.filter(canInvite),chosen=eligible.filter(e=>waitlistSelected.has(e.id));
+ $('#waitlist-all').checked=eligible.length>0&&chosen.length===eligible.length;$('#waitlist-all').indeterminate=chosen.length>0&&chosen.length<eligible.length;$('#waitlist-all').disabled=!inviteReady||inviteActionBusy||!eligible.length;
+ $('#waitlist-batch').textContent=chosen.length?'通过并邀请（'+chosen.length+'）':'通过并邀请';$('#waitlist-batch').disabled=!inviteReady||inviteActionBusy||!chosen.length;
+ $('#waitlist-selection').textContent=chosen.length?'已选 '+chosen.length+' 位':'';$('#waitlist-check').disabled=!inviteReady||inviteActionBusy||!waitlist.some(e=>e.status==='approved');
 }
-async function refreshWaitlist(throwError=false){if(refreshing)return;refreshing=true;try{const data=await api('waitlist');if(activeTab!=='waitlist')return;waitlist=data.entries||[];testflightURL=data.testflightURL||'';$('#login').hidden=true;$('#app').hidden=false;renderWaitlist();const time=new Date().toLocaleTimeString('zh-CN',{hour12:false});$('#waitlist-sync').textContent='已同步 '+time+' · 每 10 秒更新';$('#global-sync').textContent='已同步 '+time}catch(e){$('#waitlist-sync').textContent='更新失败 · '+e.message;if(throwError)throw e}finally{refreshing=false;if(queuedTabRefresh){queuedTabRefresh=false;refresh()}}}
+function renderWaitlist(){
+ const focus=document.activeElement?.dataset.focus;
+ $('#tab-waitlist-count').textContent=waitlist.filter(e=>e.status==='pending').length;
+ for(const id of waitlistSelected){if(!waitlist.some(e=>e.id===id&&canInvite(e)))waitlistSelected.delete(id)}
+ const pending=waitlist.filter(e=>e.status==='pending').length,unsent=waitlist.filter(e=>e.status==='approved'&&canInvite(e)).length,sent=waitlist.filter(e=>['invited','accepted','installed'].includes(e.invitation?.status)).length;
+ $('#waitlist-summary').textContent='待处理 '+pending+' · 待邀请 '+unsent+' · 已邀请 '+sent;
+ $('#invite-connection').textContent=inviteReady?'Apple 定向邀请已接通':'自动邀请尚未配置，请联系管理员';
+ const rows=waitlist.map(e=>{const tr=el('tr'),[label,cls]=waitStates[e.status]||[e.status,'badge used'],state=el('td',undefined,'wl-decision'),invitation=el('td',undefined,'wl-invitation'),actions=el('td',undefined,'wl-actions'),buttons=el('div',undefined,'actions'),choice=el('td',undefined,'wl-choice'),person=el('td',e.name,'wl-person');
+  const check=el('input');check.type='checkbox';check.setAttribute('aria-label','选择 '+e.name);check.checked=waitlistSelected.has(e.id);check.disabled=!inviteReady||inviteActionBusy||!canInvite(e);check.dataset.focus='choose-'+e.id;check.onchange=()=>{if(check.checked)waitlistSelected.add(e.id);else waitlistSelected.delete(e.id);updateWaitlistSelection()};choice.append(check);person.append(el('small',shortTime(e.created)));
+  state.append(el('span',label,cls));
+  const v=e.invitation||{status:'pending'},[ilabel,icls]=inviteStates[v.status]||['待核对','badge wait'];invitation.append(el('span',ilabel,icls));if(v.error)invitation.append(el('small',v.error));else if(v.updated)invitation.append(el('small',shortTime(v.updated)));
+  const add=(text,fn,key,enabled=true)=>{const b=el('button',text);b.disabled=!enabled||inviteActionBusy;b.dataset.focus=key+'-'+e.id;b.onclick=fn;buttons.append(b)};
+  if(canInvite(e))add(e.status==='pending'?'通过并邀请':v.status==='failed'?'重试邀请':'发送邀请',()=>sendInvites([e.id]),'invite',inviteReady);
+  if(e.status==='pending')add('不通过',()=>decline(e),'decline');
+  if(['uncertain','submitted'].includes(v.status)||v.needsReconcile)add('同步状态',()=>sendInvites([e.id],'sync'),'sync',inviteReady);
+  if(['invited','uncertain','submitted'].includes(v.status)||(v.sentAt&&!['accepted','installed','queued','processing'].includes(v.status)))add('重新发送',()=>{if(confirm('重新向 '+e.email+' 发送 Apple 邀请？'))sendInvites([e.id],'reinvite')},'resend',inviteReady);
+  add('复制邮箱',()=>copyEmail(e),'copy');
+  if(testflightURL)add('复制备用链接',async()=>{if(await copyText(inviteText(e),'复制备用邀请'))markCopied(e.id,'已复制备用邀请')},'backup');
+  actions.append(buttons);if(copiedFor[e.id])actions.append(el('small',copiedFor[e.id],'copied'));
+  tr.append(choice,person,el('td',e.email,'wl-contact'),el('td',platformNames[e.platform]||e.platform,'wl-platform'),sourceCell(e),el('td',e.note||'','wl-note'),state,invitation,actions);return tr});
+ $('#waitlist-rows').replaceChildren(...rows);$('#waitlist-empty').hidden=rows.length>0;renderSources();updateWaitlistSelection();
+ if(!$('#testflight-form').contains(document.activeElement))$('#testflight-url').value=testflightURL;
+ if(focus){const target=[...$('#waitlist-rows').querySelectorAll('[data-focus]')].find(x=>x.dataset.focus===focus);target?.focus({preventScroll:true})}
+}
+async function sendInvites(ids,mode='invite'){
+ if(inviteActionBusy)return;inviteActionBusy=true;$('#invite-error').hidden=true;renderWaitlist();
+ try{let queued=0;for(let i=0;i<ids.length;i+=100){const data=await api('waitlist-'+mode,{ids:ids.slice(i,i+100)});queued+=data.queued||0}if(mode==='invite')ids.forEach(id=>waitlistSelected.delete(id));toast(queued?'已加入队列，逐条处理':'状态已更新，请查看列表');await refreshWaitlist()}
+ catch(err){$('#invite-error').textContent=err.message;$('#invite-error').hidden=false}finally{inviteActionBusy=false;renderWaitlist()}
+}
+$('#waitlist-all').onchange=ev=>{waitlist.filter(canInvite).forEach(e=>{if(ev.target.checked)waitlistSelected.add(e.id);else waitlistSelected.delete(e.id)});renderWaitlist()};
+$('#waitlist-batch').onclick=()=>sendInvites(waitlist.filter(e=>canInvite(e)&&waitlistSelected.has(e.id)).map(e=>e.id));
+$('#waitlist-check').onclick=()=>sendInvites(waitlist.filter(e=>e.status==='approved').map(e=>e.id),'sync');
+async function refreshWaitlist(throwError=false){if(refreshing)return;refreshing=true;try{const data=await api('waitlist');if(activeTab!=='waitlist')return;waitlist=data.entries||[];testflightURL=data.testflightURL||'';inviteReady=!!data.invitationReady;$('#login').hidden=true;$('#app').hidden=false;renderWaitlist();const time=new Date().toLocaleTimeString('zh-CN',{hour12:false});$('#waitlist-sync').textContent='已同步 '+time+' · 每 10 秒更新';$('#global-sync').textContent='已同步 '+time}catch(e){$('#waitlist-sync').textContent='更新失败 · '+e.message;if(throwError)throw e}finally{refreshing=false;if(queuedTabRefresh){queuedTabRefresh=false;refresh()}}}
 async function waitlistCount(){try{const data=await api('waitlist');$('#tab-waitlist-count').textContent=(data.entries||[]).filter(e=>e.status==='pending').length}catch{}}
 function replaceEntry(entry){waitlist=waitlist.map(x=>x.id===entry.id?entry:x);renderWaitlist()}
-// Copy first: the browser allows the clipboard only right after the click.
-async function approve(e){if(!testflightURL){toast('先在上面填好 TestFlight 链接');$('#testflight-url').focus();return}const copied=await copyText(inviteText(e),'复制邀请');try{if(e.status!=='approved')replaceEntry(await api('waitlist-update',{id:e.id,status:'approved'}));if(copied)markCopied(e.id,'已复制')}catch(err){toast(err.message)}}
 async function decline(e){try{replaceEntry(await api('waitlist-update',{id:e.id,status:'declined'}))}catch(err){toast(err.message)}}
 async function copyEmail(e){if(await copyText(e.email,'复制邮箱'))markCopied(e.id,'已复制邮箱')}
 $('#testflight-form').onsubmit=async ev=>{ev.preventDefault();await submit(ev.currentTarget,async()=>{const url=$('#testflight-url').value.trim();try{await api('config',{testflightURL:url});testflightURL=url;toast(url?'TestFlight 链接已保存':'已清空 TestFlight 链接')}catch(err){toast(err.message)}})};
@@ -398,7 +617,8 @@ function demoAPI(action,body){
     case 'installations':return JSON.parse(JSON.stringify(D.installations));
     case 'budget':return {...D.budget};
     case 'retention':return D.retention;
-    case 'waitlist':return {entries:JSON.parse(JSON.stringify(D.waitlist)),testflightURL:D.testflightURL};
+    case 'waitlist':return {entries:JSON.parse(JSON.stringify(D.waitlist)),testflightURL:D.testflightURL,invitationReady:true};
+    case 'waitlist-invite':case 'waitlist-sync':case 'waitlist-reinvite':{for(const id of body.ids){const e=D.waitlist.find(x=>x.id===id);if(e){e.status='approved';e.invitation={status:'queued',updated:new Date().toISOString()};setTimeout(()=>{e.invitation={status:'invited',updated:new Date().toISOString()};if(activeTab==='waitlist')refreshWaitlist()},1200)}}return {queued:body.ids.length}}
     case 'installation-update':{const p=D.installations.find(x=>x.id===body.id);Object.assign(p,body);return p}
     case 'waitlist-update':{const e=D.waitlist.find(x=>x.id===body.id);e.status=body.status;e.decidedAt=new Date().toISOString();return {...e}}
     case 'config':{if('testflightURL' in body)D.testflightURL=body.testflightURL;if('dailyCostCNY' in body)D.budget.dailyCostCNY=body.dailyCostCNY;if('enabled' in body)D.budget.enabled=body.enabled;return {}}
@@ -417,9 +637,13 @@ function makeDemo(){
     {...base,id:'FWU-2B9E61D4F0A8',note:'',kind:'attest',searchBudgetPaused:true,lastUsed:iso(0,6),build:'0.5.68(89)',usage:usage([[0,40,10,35,5]])},
     {...base,id:'FWU-7C0F33B18E2D',note:'',kind:'legacy',disabled:true,lastUsed:iso(6),build:'0.5.66(87)',usage:usage([[6,2,0.2,1,1]])}];
   const budget={enabled:true,dailyCostCNY:10,daySpent:13.73,dayReserved:0.02,monthSpent:61.4,inFlight:1,balanceCNY:86.4,balanceCheckedAt:iso(0,0.1),weekSpentCNY:42.7,note:'费用为估算；在途预留 1 个调用，超时及重启的不确定费用保守计入。'};
-  const cohorts=[[0,5,0,0],[1,4,0,0],[2,4,1,1],[3,6,0,0],[4,3,0,0],[6,5,3,5],[7,6,5,6],[8,2,1,1]].map(([age,installs,d1,back7])=>({day:day(age),installs,d1,back7,d7:0,age}));
+  const retainedDays=[1,2,3,4,5,6,7,14,30],shape=[0.32,0.22,0.16,0.13,0.11,0.1,0.1,0.06,0.04];
+  const cohorts=[[0,5,0,0],[1,4,0,0],[2,4,1,1],[3,6,0,0],[4,3,0,0],[6,5,3,5],[7,6,5,6],[8,2,1,1],[16,7,3,4]].map(([age,installs,d1,back7])=>({day:day(age),installs,d1,back7,d7:0,age,prestats:age===16,retained:retainedDays.map((n,i)=>age>=n?Math.round(installs*shape[i]):null)}));
+  const daily=Array.from({length:17},(_,k)=>({day:day(16-k),active:5+((k*7)%9),new:k===0?5:1+((k*5)%4),weekly:Math.min(34,8+k*2),prestats:k===0}));
+  const curve=[[0,32,32],[1,32,10],[2,30,7],[3,28,5],[4,24,4],[5,22,3],[6,19,3],[7,17,3],[8,9,2]].map(([d,e,r])=>({day:d,eligible:e,retained:r}));
   const gone=(inst,version,days,lookups,ago,lastLookup,steps)=>({inst,version,days,lookups,first:day(ago+days-1),last:day(ago),lastLookup,steps,lastSeen:[]});
-  const retention={installs:35,active7:34,lookedUp:26,readStory:25,cameBack:9,outcomes:{story:450,cards:41,empty:32,failed:31},cohorts,churnedTotal:20,churnedEnded:{failed:2,waiting:5,none:2,story:9,cards:1,empty:1},churned:[
+  const retention={installs:35,active7:34,lookedUp:26,readStory:25,cameBack:9,outcomes:{story:450,cards:41,empty:32,failed:31},cohorts,daily,curve,retainedDays,dataSince:day(16),
+    funnel:[{step:'打开',installs:35},{step:'查过一首',installs:26},{step:'读了故事',installs:25},{step:'点开关联',installs:14},{step:'第二天以后又回来',installs:9}],churnedTotal:20,churnedEnded:{failed:2,waiting:5,none:2,story:9,cards:1,empty:1},churned:[
     gone('a6a906fc','0.5.66',5,42,3,'failed',['查歌出错（等了不到 15 秒）','打开番外','查歌','查歌出错（等了 15–40 秒）']),
     gone('7f3e9ed7','0.5.66',1,4,3,'failed',['去网易云听','收藏','看了更新说明','查歌','查歌出错（等了 15–40 秒）']),
     gone('204bf7c6','0.5.66',3,3,3,'waiting',['读故事（放宽范围）','查歌','查到故事（等了 15–40 秒）','读故事','查歌']),
@@ -427,10 +651,10 @@ function makeDemo(){
     gone('000d3dfd','0.5.66',1,0,4,'none',['打开线索','在线索里走了 1 步','打开线索 ×2','在线索里走了 1 步','分享']),
     gone('785b80ad','0.5.46',1,1,3,'story',['打开线索 ×2','查歌','查到故事（等了 15–40 秒）','读故事','去网易云听'])]};
   const waitlist=[
-    {id:'WL-1',created:iso(0,2),name:'小林',email:'lin.xiao@example.com',platform:'netease',note:'平时听很多动画歌，想知道原曲出处。',status:'pending'},
-    {id:'WL-2',created:iso(0,5),name:'Momo',email:'momo@example.com',platform:'apple',note:'',status:'pending'},
-    {id:'WL-3',created:iso(1,3),name:'阿杰',email:'ajie1990@example.com',platform:'qq',note:'朋友推荐来的',status:'approved',decidedAt:iso(1,1)},
-    {id:'WL-4',created:iso(2,8),name:'周周',email:'zhou@example.com',platform:'apple',note:'iPhone 13，iOS 27 可以用吗？',status:'pending'},
+    {id:'WL-1',created:iso(0,2),name:'小林',email:'lin.xiao@example.com',platform:'netease',source:'小红书',note:'平时听很多动画歌，想知道原曲出处。',status:'pending'},
+    {id:'WL-2',created:iso(0,5),name:'Momo',email:'momo@example.com',platform:'apple',source:'GitHub',ref:'github.com',note:'',status:'pending'},
+    {id:'WL-3',created:iso(1,3),name:'阿杰',email:'ajie1990@example.com',platform:'qq',source:'朋友推荐',ref:'groupmessage',note:'朋友推荐来的',status:'approved',decidedAt:iso(1,1),invitation:{status:'installed',updated:iso(0,1)}},
+    {id:'WL-4',created:iso(2,8),name:'周周',email:'zhou@example.com',platform:'apple',source:'小红书 ',ref:'xhs-1210',note:'iPhone 13，iOS 27 可以用吗？',status:'pending'},
     {id:'WL-5',created:iso(3,1),name:'test',email:'asdf@example.com',platform:'other',note:'',status:'declined',decidedAt:iso(2,2)}];
   return {installations,budget,retention,waitlist,testflightURL:'https://testflight.apple.com/join/AbCd1234'};
 }

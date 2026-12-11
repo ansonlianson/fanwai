@@ -41,9 +41,26 @@ struct ShopWorld {
     }
     static let filterButtonCenter = CGPoint(x: 345, y: 251)  // 收藏 trail filter (native glass circle, 34 pt)
 
+    // MARK: album stacks (REQ-1208): the other songs of an album hang as sleeves behind its record
+    static let stackTilt: [Double] = [1.2, -0.8]
+    static let stackBrightness: [Double] = [0.58, 0.46]
+    static let stackBlur: [CGFloat] = [1.2, 2.0]
+    static let wallStackStep = CGSize(width: 4, height: 3)
+    static let shelfStackStep = CGSize(width: -5, height: -3)
+
+    /// Use the same bottom-centre pivot for the sleeve, its shadow and the spotlight mask.
+    static func stackTransform(_ rect: CGRect, sleeve: Int, step: CGSize) -> CGAffineTransform {
+        let layer = CGFloat(sleeve + 1)
+        return CGAffineTransform(translationX: rect.midX + step.width * layer, y: rect.maxY + step.height * layer)
+            .rotated(by: stackTilt[sleeve] * .pi / 180)
+            .translatedBy(x: -rect.midX, y: -rect.maxY)
+    }
+
     // MARK: plates and light maps (same layout)
     static let wallTopRect = CGRect(x: 0, y: -130, width: 402, height: 890)   // wall-top.jpg 1206×2670, light-top.jpg 603×1335
     static let tileTop: CGFloat = 720, tileHeight: CGFloat = 520, tileFade: CGFloat = 40
+    /// How far the boards continue below the collection's last row (bottom inset under the dock + the scroll bounce).
+    static let wallRunOn: CGFloat = 1300
     // wall-tile.jpg 1206×1560 and light-tile.jpg 603×780: repeat every 520 pt from v = 720 to the end of the collection;
     // only the first wall tile is masked (alpha 0 → 1 over its top 40 pt). The light tile needs no mask.
     static var nowDetailRect: CGRect { CGRect(x: nowRectInWorld.minX, y: nowRectInWorld.minY, width: 402 / zoom, height: 1100 / (3 * zoom)) }
@@ -78,7 +95,10 @@ func smoothstep(_ a: CGFloat, _ b: CGFloat, _ x: CGFloat) -> CGFloat {
 struct ShopLayerState {
     let e: CGFloat, c: CGFloat, p2: CGFloat
     var nowDetailOpacity: CGFloat { smoothstep(1.25, 1.75, WorldCamera.scale(e: e)) }       // also lip-detail.png
-    var veilOpacity: CGFloat { 1 - smoothstep(0.42, 1, e) }                                 // world-anchored at shelfBottom
+    // The veil lifts while the camera pulls back, so the wall comes through as the page leaves (anson 12-03 「切换还是很
+    // 突兀」). It used to stay whole until e = 0.42, after the page's words had gone: the middle of every switch was a
+    // black slab over the wall, which then appeared at once.
+    var veilOpacity: CGFloat { 1 - smoothstep(0.06, 0.66, e) }                                // world-anchored at shelfBottom
     var filterOpacity: CGFloat { smoothstep(0.7, 1, e) }
     var nowTextOpacity: CGFloat { (1 - smoothstep(0, 0.42, e)) * (1 - smoothstep(0, 0.35, c)) }
     var nowTextOffset: CGFloat { 16 * e }

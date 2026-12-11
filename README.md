@@ -6,7 +6,7 @@
   <a href="https://fanwai.xyz/#waitlist"><img src="https://img.shields.io/badge/TestFlight-%E7%94%B3%E8%AF%B7%E6%B5%8B%E8%AF%95-dbcca6?style=flat-square&labelColor=231c14&logo=apple&logoColor=edebe3" alt="TestFlight"></a>
   <img src="https://img.shields.io/badge/iOS-27%2B-dbcca6?style=flat-square&labelColor=231c14&logo=apple&logoColor=edebe3" alt="iOS 27+">
   <img src="https://img.shields.io/badge/Swift-6-dbcca6?style=flat-square&labelColor=231c14&logo=swift&logoColor=edebe3" alt="Swift 6">
-  <a href="CHANGELOG.md"><img src="https://img.shields.io/badge/%E7%89%88%E6%9C%AC-0.5.68%20%2889%29-dbcca6?style=flat-square&labelColor=231c14" alt="0.5.68 (89)"></a>
+  <a href="CHANGELOG.md"><img src="https://img.shields.io/badge/%E7%89%88%E6%9C%AC-0.5.70%20%2899%29-dbcca6?style=flat-square&labelColor=231c14" alt="0.5.70 (99)"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/%E8%AE%B8%E5%8F%AF-Apache--2.0-dbcca6?style=flat-square&labelColor=231c14" alt="许可 Apache-2.0"></a>
 </p>
 
@@ -28,12 +28,14 @@
 
 需要 iPhone 和 iOS 27。也可以[从源码编译](#从源码编译)，用自己的 DeepSeek 或 OpenAI 密钥。
 
-## 0.5.68 有什么新变化
+## 0.5.70 有什么新变化
 
-- **可以用自己的密钥查歌。** 在「设置」→「查歌服务」选 DeepSeek、OpenAI，或其他支持 OpenAI Responses 接口的服务，粘贴密钥后自动检查能不能用。
-- **设置重新排了**，分成查歌、播放、隐私、关于四组。
-- **番外的免费查歌只给官方 TestFlight 版。** 服务器用 Apple 的 App Attest 确认请求来自官方安装，自己编译的版本请用自己的密钥。
-- **源码改用 Apache-2.0 许可**，欢迎一起改。
+- **可以听歌识曲了。** 在此刻页右上、控制中心或操作按钮点一下，识别外放或身边正在放的歌，认出来就查它的故事。
+- **作品页和此刻一样。** 电影、剧集、游戏和书立在同一个架子上；豆瓣和维基百科在标题旁边，装了豆瓣会直接打开豆瓣 App。
+- **故事里的名字能点开**，看它是谁、故事里怎么说它。
+- **故事页的字号跟着系统**，黑胶也重做了材质。
+
+完整改动见[更新记录](CHANGELOG.md)。
 
 ## 一首歌能翻出什么
 
@@ -114,7 +116,7 @@ project.yml       XcodeGen 工程配置
 
 ## 版本
 
-每个公开版本是一份源码快照，和同号的 TestFlight 构建是同一份代码，标签写作 `v<版本>-<构建号>`。当前版本 0.5.68 (89)，改了什么见[更新记录](CHANGELOG.md)。
+每个公开版本是一份源码快照，和同号的 TestFlight 构建是同一份代码，标签写作 `v<版本>-<构建号>`。当前版本 0.5.70 (99)，改了什么见[更新记录](CHANGELOG.md)。
 
 ## 反馈
 

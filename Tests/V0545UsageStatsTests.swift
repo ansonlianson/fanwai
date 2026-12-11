@@ -21,11 +21,12 @@ import XCTest
         XCTAssertEqual(WhatsNewSheet.compare("0.5.45", "0.5.40"), 1)
         XCTAssertEqual(WhatsNewSheet.compare("0.5.40", "0.5.40"), 0)
         XCTAssertEqual(WhatsNewSheet.compare("0.5.9", "0.5.40"), -1)
-        // The external group moved to 0.5.65 (86) on 12-04: only later changes remain.
-        XCTAssertEqual(WhatsNewSheet.externalBaseline, "0.5.65")
-        // 0.5.68: two items, the reader's own key and the regrouped settings.
-        XCTAssertEqual(shown.map(\.since), ["0.5.68", "0.5.68"])
-        XCTAssertFalse(shown.contains { WhatsNewSheet.compare($0.since, "0.5.65") <= 0 }, "items the external group already has drop off")
+        // The external group is on 0.5.68 (89) since 12-08: only later changes remain (0.5.70 (99), anson 12-10).
+        XCTAssertEqual(WhatsNewSheet.externalBaseline, "0.5.68")
+        // A few main changes, not everything: 0.5.69 听歌识曲; 0.5.70 the work page, names in stories, text size.
+        XCTAssertEqual(shown.map(\.since), ["0.5.69", "0.5.70", "0.5.70", "0.5.70"])
+        XCTAssertLessThanOrEqual(shown.count, 5)
+        XCTAssertFalse(shown.contains { WhatsNewSheet.compare($0.since, "0.5.68") <= 0 }, "items the external group already has drop off")
         XCTAssertEqual(Set(shown.map(\.id)).count, shown.count)
         XCTAssertFalse(shown.contains { $0.detail.contains("内部编号") })
     }

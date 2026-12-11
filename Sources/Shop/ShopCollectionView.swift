@@ -157,7 +157,7 @@ struct ShopCollectionView: View {
     private func watchActions(_ entry: WatchLaterEntry, entity: SeedGraph.Entity) -> [ShopNoteAction] {
         var actions = [ShopNoteAction(title: "打开", symbol: "arrow.up.right") { onOpen(entry.workID) }]
         if let link = WorkDestinations.links(entity, library: library, lead: nil).first {
-            actions.append(ShopNoteAction(title: link.title, symbol: link.symbol) { openURL(link.url) })
+            actions.append(ShopNoteAction(title: link.title, symbol: link.symbol) { link.open(with: openURL) })
         }
         actions.append(ShopNoteAction(title: "移出", symbol: "minus.circle", role: .destructive) { library.removeWatchLater(entry.id) })
         return actions

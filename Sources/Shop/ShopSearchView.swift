@@ -213,7 +213,7 @@ struct ShopSearchView: View {
                             Button("清除", role: .destructive) {
                                 withAnimation(.easeOut(duration: 0.2)) { history.clear(); library.clearBrowsingHistory() }
                             }
-                        } message: { Text("查过的幕后和卡片还在，搜这首歌就能再看到。") }
+                        } message: { Text("查过的故事和卡片还在，搜这首歌就能再看到。") }
                 }
             }
         }

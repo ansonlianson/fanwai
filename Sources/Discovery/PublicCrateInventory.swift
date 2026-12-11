@@ -188,6 +188,8 @@ import Foundation
             guard otherKey == key else { return false }
             if ResearchProofRules.carriesVersionMark(work.title, unlike: other.title)
                 || ResearchProofRules.carriesVersionMark(other.title, unlike: work.title) { return false }
+            // One names its version and the other does not (「非線形ジェニアック syphonic ver.」 and the song): two records.
+            if (RecordingVersion.namedVersion(work.title) == nil) != (RecordingVersion.namedVersion(other.title) == nil) { return false }
             let otherCredit = !other.creator.isEmpty ? other.creator : (other.discovery?.composer ?? "")
             if !credit.isEmpty && !otherCredit.isEmpty { return LeadMatch.sameCreator(credit, otherCredit) }
             // If one side lacks creator text (e.g. LLM omitted artist on a music_work), match when both
